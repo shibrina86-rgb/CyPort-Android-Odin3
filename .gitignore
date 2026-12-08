@@ -55,3 +55,4 @@ venv/
 *.bin
 *.metallib
 *.spv
+android-app/src/main/assets/builtin/Lossless.dll

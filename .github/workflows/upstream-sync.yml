@@ -1,0 +1,134 @@
+name: Sync Upstream CyPort-Android
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: "Upstream branch or tag to sync from K1rAQu/CyPort-Android"
+        required: false
+        default: "main"
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      UPSTREAM_URL: https://github.com/K1rAQu/CyPort-Android.git
+    steps:
+      - name: Checkout Odin3 repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check upstream commits and create optional PR
+        shell: bash
+        run: |
+          set -euo pipefail
+          UP_REF="${{ github.event.inputs.upstream_ref || 'main' }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote remove upstream 2>/dev/null || true
+          git remote add upstream "$UPSTREAM_URL"
+          git fetch upstream "$UP_REF" --tags
+
+          BEHIND=$(git rev-list --count "HEAD..upstream/$UP_REF")
+          echo "Upstream commits ahead of current HEAD: $BEHIND"
+          if [ "$BEHIND" -eq 0 ]; then
+            echo "Already up to date with K1rAQu/CyPort-Android ($UP_REF)."
+            exit 0
+          fi
+
+          UP_SHA=$(git rev-parse --short "upstream/$UP_REF")
+          BRANCH="sync/upstream-${UP_SHA}"
+          COMMIT_LIST=$(git log --oneline -n 20 "HEAD..upstream/$UP_REF")
+          OLD_VER=$(python3 -c 'import re, pathlib; m=re.search(r"versionCode=\"(\d+)\"", pathlib.Path("android-app/src/main/AndroidManifest.xml").read_text()); print(m.group(1) if m else 310)')
+
+          git checkout -B "$BRANCH"
+          set +e
+          git merge --no-edit "upstream/$UP_REF"
+          MERGE_RC=$?
+          set -e
+
+          if [ "$MERGE_RC" -ne 0 ]; then
+            CONFLICTS=$(git diff --name-only --diff-filter=U || true)
+            git merge --abort || true
+            TITLE="[Upstream Sync] Merge conflict with K1rAQu/CyPort-Android ($UP_SHA)"
+            EXISTING=$(gh issue list --state open --search "$UP_SHA in:title" --json number --jq '.[0].number // empty')
+            BODY=$(cat <<EOF
+          Automatic merge from \`K1rAQu/CyPort-Android\` (\`$UP_REF\` @ \`$UP_SHA\`) hit conflicts and needs manual review.
+
+          ### New upstream commits ($BEHIND)
+          \`\`\`
+          $COMMIT_LIST
+          \`\`\`
+
+          ### Conflicting files
+          \`\`\`
+          $CONFLICTS
+          \`\`\`
+          EOF
+          )
+            if [ -n "$EXISTING" ]; then
+              gh issue comment "$EXISTING" --body "$BODY"
+            else
+              gh issue create --title "$TITLE" --body "$BODY"
+            fi
+            exit 0
+          fi
+
+          NEW_VER=$(OLD_VER="$OLD_VER" python3 - <<'PY'
+          import os, re, pathlib
+          m_path = pathlib.Path("android-app/src/main/AndroidManifest.xml")
+          g_path = pathlib.Path("android-app/build.gradle.kts")
+          m_txt = m_path.read_text(encoding="utf-8")
+          old_v = int(os.environ["OLD_VER"])
+          cur_m = re.search(r'android:versionCode="(\d+)"', m_txt)
+          cur_v = int(cur_m.group(1)) if cur_m else old_v
+          target = max(old_v, cur_v) + 1
+          ver_name = f"0.1.{target}-bringup"
+          m_txt = re.sub(r'android:versionCode="\d+"', f'android:versionCode="{target}"', m_txt, count=1)
+          m_txt = re.sub(r'android:versionName="[^"]*"', f'android:versionName="{ver_name}"', m_txt, count=1)
+          m_path.write_text(m_txt, encoding="utf-8")
+          g_txt = g_path.read_text(encoding="utf-8")
+          g_txt = re.sub(r"versionCode = \d+", f"versionCode = {target}", g_txt, count=1)
+          g_txt = re.sub(r'versionName = "[^"]*"', f'versionName = "{ver_name}"', g_txt, count=1)
+          g_path.write_text(g_txt, encoding="utf-8")
+          print(target)
+          PY
+          )
+
+          if ! git diff --quiet; then
+            git add android-app/src/main/AndroidManifest.xml android-app/build.gradle.kts
+            git commit -m "Bump Odin3 versionCode to $NEW_VER for upstream sync $UP_SHA"
+          fi
+
+          git push -f origin "$BRANCH"
+
+          OPEN_PR=$(gh pr list --state open --head "$BRANCH" --json number --jq '.[0].number // empty')
+          PR_TITLE="[Upstream Sync] K1rAQu/CyPort-Android ($UP_SHA) -> Odin3 v0.1.$NEW_VER"
+          PR_BODY=$(cat <<EOF
+          업스트림 저장소 [K1rAQu/CyPort-Android](https://github.com/K1rAQu/CyPort-Android)에 새로운 변경 사항이 감지되었습니다.
+
+          - **대상 커밋**: \`$UP_REF\` @ \`$UP_SHA\` (총 ${BEHIND}개 커밋)
+          - **예정 Odin3 버전**: \`0.1.${NEW_VER}-bringup\`
+          - **선택 업데이트 안내**: 이 PR은 \`main\`에 자동 반영되지 않습니다. 변경 내역과 PR 테스트 빌드를 확인한 뒤 **Merge pull request**를 누르면 Odin 3 APK가 자동으로 빌드·릴리스됩니다. 원치 않으면 PR을 Close하세요.
+
+          ### 업스트림 변경 커밋
+          \`\`\`
+          $COMMIT_LIST
+          \`\`\`
+          EOF
+          )
+          if [ -n "$OPEN_PR" ]; then
+            gh pr edit "$OPEN_PR" --title "$PR_TITLE" --body "$PR_BODY"
+          else
+            gh pr create --base main --head "$BRANCH" --title "$PR_TITLE" --body "$PR_BODY"
+          fi

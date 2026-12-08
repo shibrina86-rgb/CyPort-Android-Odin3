@@ -371,12 +371,6 @@ bool ensure_bindless_infra() {
         g_breadcrumb_buf = {};
     } else {
         std::memset(g_breadcrumb_buf.mapped, 0, kBcSlots * 4);
-        // Adreno 830 (Odin3 / 8 Elite shadow-pass DEVICE_LOST at a random time, docs/workarounds.md): every run is a
-        // forensic run, so the first crash already names the draw (the user's wish: no second run to reproduce it).
-        if (!g_bc_forensic && device::gpu_model_code() == 0x830) {
-            g_bc_forensic = true;
-            CYP_LOGI(kTag, "GPU breadcrumbs: forensic in every run on Adreno 830 (open DEVICE_LOST hunt; slower)");
-        }
         if (g_perf_diag || g_bc_forensic) {
             init_gpu_timestamps(dev);
         } else {

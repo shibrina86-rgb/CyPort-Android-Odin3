@@ -38,7 +38,7 @@ struct MarkerSettings {
     // fs:7249 left the default on 2026-12-03: the real Turnip compiler gives it 30 registers / 6 waves with and
     // without fp16 and 5-7 % more instructions with it (docs/optimization-audit-9.md, section 6).
     bool relaxed_precision = true;
-    std::string relaxed_shaders = "fs:8b3c fs:9f78";
+    std::string relaxed_shaders = "fs !fs:7249";
     uint32_t sync_test_sites = 0;   // cyport_sync_test words (MetalDebugOptions::sync_test_sites)
     bool sync_test_serial = false;  //   ... the word "serial"
     bool depth_clamp = true;        // cyport_no_depth_clamp = false: setDepthClipMode:Clamp ignored
@@ -52,6 +52,7 @@ struct MarkerSettings {
     uint32_t split_indexed_draws = 0;
     uint32_t split_indexed_threshold = 0;
     bool mali_rt = false;           // cyport_mali_rt: ray query on ARM Mali too (off there by default, unverified)
+    bool turnip_rt = false;         // cyport_turnip_rt: ray query on Mesa Turnip too (off by default on Turnip A8xx)
     bool mali_draw_records = true;  // false = cyport_no_mali_draw_records (Mali forensic runs: no CPU draw records)
     // cyport_vk_validation: Khronos validation layer (debug APK only) with synchronization validation; the word
     // "core" adds the core checks. Passed to the Vulkan context as CYPORT_VK_VALIDATION=sync|core.

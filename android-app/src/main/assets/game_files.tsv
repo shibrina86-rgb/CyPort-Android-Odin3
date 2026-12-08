@@ -24,10 +24,10 @@ base	size	8241152	archive/mac/content/lang_hu_text.archive
 base	size	7819264	archive/mac/content/lang_it_text.archive
 base	size	8171520	archive/mac/content/lang_ja_text.archive
 base	size	8232960	archive/mac/content/lang_ko_text.archive
+voice	size	5158981632	archive/mac/content/lang_ko_voice.archive
 base	size	8015872	archive/mac/content/lang_pl_text.archive
 base	size	7909376	archive/mac/content/lang_pt_text.archive
 base	size	8687616	archive/mac/content/lang_ru_text.archive
-voice	size	5493030912	archive/mac/content/lang_ru_voice.archive
 base	size	8859648	archive/mac/content/lang_th_text.archive
 base	size	7970816	archive/mac/content/lang_tr_text.archive
 base	size	8904704	archive/mac/content/lang_ua_text.archive
@@ -52,10 +52,10 @@ ep1	size	2363392	archive/mac/ep1/lang_hu_text.archive
 ep1	size	2248704	archive/mac/ep1/lang_it_text.archive
 ep1	size	2383872	archive/mac/ep1/lang_ja_text.archive
 ep1	size	2318336	archive/mac/ep1/lang_ko_text.archive
+voice	size	1642184704	archive/mac/ep1/lang_ko_voice.archive
 ep1	size	2306048	archive/mac/ep1/lang_pl_text.archive
 ep1	size	2293760	archive/mac/ep1/lang_pt_text.archive
 ep1	size	2494464	archive/mac/ep1/lang_ru_text.archive
-voice	size	1590345728	archive/mac/ep1/lang_ru_voice.archive
 ep1	size	2588672	archive/mac/ep1/lang_th_text.archive
 ep1	size	2281472	archive/mac/ep1/lang_tr_text.archive
 ep1	size	2551808	archive/mac/ep1/lang_ua_text.archive

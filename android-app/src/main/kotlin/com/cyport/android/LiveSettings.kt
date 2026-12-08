@@ -1,6 +1,7 @@
 package com.cyport.android
 
 import android.content.Context
+import android.os.Build
 import java.io.File
 import java.util.Properties
 
@@ -24,10 +25,12 @@ class LiveSettings {
      */
     var gpuTurbo = TURBO_OFF
     /**
-     * ADPF performance hint session: ADPF_OFF, ADPF_ON, ADPF_EFFICIENT (on + prefer power efficiency). On by default
-     * since 0.1.246 (the player's wish); a saved value is kept.
+     * ADPF performance hint session: ADPF_OFF, ADPF_ON, ADPF_EFFICIENT (on + prefer power efficiency).
+     * Defaults to ADPF_EFFICIENT on Android 15+ (API 35+) to prevent prime-core thermal waste on GPU-bound workloads.
      */
-    var adpf = ADPF_ON
+    var adpf = if (Build.VERSION.SDK_INT >= 35) ADPF_EFFICIENT else ADPF_ON
+    var optMigrated = false
+    var odin3SetupDone = false
     /**
      * Low latency without frame generation. Off by default: when the GPU is the limit it costs fps (logs 204159 /
      * 204758: about 6 fps); up to 0.1.197 the runtime had it on unless the marker cyport_no_low_latency existed.
@@ -85,8 +88,65 @@ class LiveSettings {
         if (level >= g.ultra) gfxLevels.remove(g.id) else gfxLevels[g.id] = g.levels[level.coerceAtLeast(0)].key
     }
 
+    /**
+     * Applies one of the one-tap thermal/performance presets ([PRESET_BALANCED_COOL], [PRESET_MAX_COOL],
+     * [PRESET_ULTRA]). Updates GameGraphics levels, population, ADPF, MetalFX upscaler, and FPS limit.
+     */
+    fun applyOptPreset(preset: Int) {
+        fun setKey(id: String, key: String) {
+            val g = GameGraphics.group(id) ?: return
+            val idx = g.levels.indexOfFirst { it.key == key }
+            if (idx >= 0) setGfxLevel(g, idx)
+        }
+        when (preset) {
+            PRESET_BALANCED_COOL -> {
+                setKey("shadows", "LOW")
+                setKey("fog", "LOW")
+                setKey("lighting", "LOW")
+                setKey("aa", "TAA NO CAS")
+                setKey("reflections", "OFF")
+                setKey("post", "OFF")
+                setKey("mipbias", "0")
+                setKey("world", "ULTRA")
+                population = 50
+                adpf = if (Build.VERSION.SDK_INT >= 35) ADPF_EFFICIENT else ADPF_ON
+                mtlfxUpscaler = MTLFX_SGSR2
+                fpsLimit = 30
+            }
+            PRESET_MAX_COOL -> {
+                setKey("shadows", "OFF")
+                setKey("fog", "OFF")
+                setKey("lighting", "LOW")
+                setKey("aa", "TAA NO CAS")
+                setKey("reflections", "OFF")
+                setKey("post", "OFF")
+                setKey("mipbias", "+0.5")
+                setKey("world", "OFF")
+                population = 35
+                adpf = if (Build.VERSION.SDK_INT >= 35) ADPF_EFFICIENT else ADPF_ON
+                mtlfxUpscaler = MTLFX_SGSR2
+                fpsLimit = 30
+            }
+            else -> {
+                gfxLevels.clear()
+                population = 100
+                fpsLimit = 0
+            }
+        }
+    }
+
+    /** Short summary of the current preset/graphics state for UI display. */
+    fun optPresetSummary(): String {
+        val customCount = gfxLevels.size
+        val gfxTxt = if (customCount == 0 && population == 100) tr("울트라(기본)", "УЛЬТРА")
+        else tr("${customCount}개 그룹 조정 · 인구 ${population}%", "$customCount гр. · толпа $population%")
+        val fpsTxt = if (fpsLimit > 0) "${fpsLimit}fps" else tr("제한 없음", "без лимита")
+        val upscTxt = if (mtlfxUpscaler == MTLFX_SGSR2) "SGSR2" else tr("자체", "НАШ")
+        return "$gfxTxt · $upscTxt · $fpsTxt"
+    }
+
     /** "off" or "30 fps". */
-    fun fpsLimitLabel(): String = if (fpsLimit == 0) tr("off", "выкл") else "$fpsLimit fps"
+    fun fpsLimitLabel(): String = if (fpsLimit == 0) tr("끄기", "выкл") else "$fpsLimit fps"
 
     /** The mask to hand to the kernel: the chosen cores, or all of them when nothing is restricted. */
     fun effectiveCpuMask(): Long = if (cpuMask == 0L) allCoresMask() else cpuMask
@@ -102,8 +162,8 @@ class LiveSettings {
     }
 
     fun cpuSummary(): String =
-        if (cpuMask == 0L) tr("all $CPU_COUNT", "все $CPU_COUNT")
-        else tr("${java.lang.Long.bitCount(cpuMask)} of $CPU_COUNT", "${java.lang.Long.bitCount(cpuMask)} из $CPU_COUNT")
+        if (cpuMask == 0L) tr("전체 ${CPU_COUNT}개", "все $CPU_COUNT")
+        else tr("$CPU_COUNT 개 중 ${java.lang.Long.bitCount(cpuMask)} 개", "${java.lang.Long.bitCount(cpuMask)} из $CPU_COUNT")
 
     fun save(ctx: Context) {
         val p = Properties()
@@ -127,6 +187,8 @@ class LiveSettings {
         p.setProperty(K_WIDESCREEN, widescreen.toString())
         for ((id, label) in gfxLevels) p.setProperty(K_GFX_PREFIX + id, label)
         p.setProperty(K_POPULATION, population.toString())
+        p.setProperty(K_OPT_MIGRATED, optMigrated.toString())
+        p.setProperty(K_ODIN3_SETUP, odin3SetupDone.toString())
         val target = file(ctx)
         val tmp = File(target.parentFile, target.name + ".tmp")
         try {
@@ -146,32 +208,32 @@ class LiveSettings {
         const val HUD_FULL = 2
         const val HUD_FULL_LOG = 3
         // Label lists are getters: they follow the interface language (L10n).
-        val HUD_LABELS get() = listOf(tr("OFF", "ВЫКЛ"), "FPS", tr("FULL", "ПОЛНЫЙ"), tr("+ LOG", "+ ЛОГ"))
+        val HUD_LABELS get() = listOf(tr("끄기", "ВЫКЛ"), "FPS", tr("전체", "ПОЛНЫЙ"), tr("+ 로그", "+ ЛОГ"))
         const val SCHEME_PAD = 0
         const val SCHEME_TOUCH = 1
-        val SCHEME_LABELS get() = listOf(tr("GAMEPAD", "ГЕЙМПАД"), tr("TOUCH", "КАСАНИЯ"))
+        val SCHEME_LABELS get() = listOf(tr("게임패드", "ГЕЙМПАД"), tr("터치", "КАСАНИЯ"))
         const val LOOK_SENS_MIN = 20
         const val LOOK_SENS_MAX = 300
         val AUTO_HIDE_SECONDS = listOf(0, 3, 5, 10)
-        val AUTO_HIDE_LABELS get() = listOf(tr("NEVER", "НЕТ"), tr("3 S", "3 С"), tr("5 S", "5 С"), tr("10 S", "10 С"))
+        val AUTO_HIDE_LABELS get() = listOf(tr("사용 안 함", "НЕТ"), tr("3초", "3 С"), tr("5초", "5 С"), tr("10초", "10 С"))
         val FRAME_GEN_VALUES = listOf(0, 2, 3)
-        val FRAME_GEN_LABELS get() = listOf(tr("OFF", "ВЫКЛ"), "X2", "X3")
+        val FRAME_GEN_LABELS get() = listOf(tr("끄기", "ВЫКЛ"), "X2", "X3")
         val FG_FLOW_VALUES = listOf(25, 50, 75, 100)
         const val ADPF_OFF = 0
         const val ADPF_ON = 1
         const val ADPF_EFFICIENT = 2
-        val ADPF_LABELS get() = listOf(tr("OFF", "ВЫКЛ"), tr("ON", "ВКЛ"), tr("ECO", "ЭКОНОМ"))
+        val ADPF_LABELS get() = listOf(tr("끄기", "ВЫКЛ"), tr("켜기", "ВКЛ"), tr("절전", "ЭКОНОМ"))
         const val MTLFX_OURS = 0
         const val MTLFX_SGSR2 = 1
-        val MTLFX_LABELS get() = listOf(tr("OURS", "НАШ"), "SGSR 2")
+        val MTLFX_LABELS get() = listOf(tr("자체 구현", "НАШ"), "SGSR 2")
         const val TURBO_OFF = 0
         const val TURBO_MAX_CLOCK = 1
         const val TURBO_KEEP_AWAKE = 2
-        val TURBO_LABELS get() = listOf(tr("OFF", "ВЫКЛ"), tr("MAX CLOCK", "МАКС. ЧАСТОТА"), tr("AWAKE", "НЕ СПАТЬ"))
+        val TURBO_LABELS get() = listOf(tr("끄기", "ВЫКЛ"), tr("최대 클럭", "МАКС. ЧАСТОТА"), tr("화면 유지", "НЕ СПАТЬ"))
         /** What the launcher's status box and the HUD say for a GPU Turbo mode ("" = off). */
         fun turboLabel(mode: Int): String = when (mode) {
-            TURBO_MAX_CLOCK -> tr("MAX CLOCK", "МАКС. ЧАСТОТА")
-            TURBO_KEEP_AWAKE -> tr("AWAKE", "НЕ СПАТЬ")
+            TURBO_MAX_CLOCK -> tr("최대 클럭", "МАКС. ЧАСТОТА")
+            TURBO_KEEP_AWAKE -> tr("화면 유지", "НЕ СПАТЬ")
             else -> ""
         }
         const val GAME_FG_AUTO = 0
@@ -185,8 +247,12 @@ class LiveSettings {
          */
         val GAME_FG_CHOICES = listOf(GAME_FG_AUTO, GAME_FG_CAMERA, GAME_FG_LSFG)
         /** The third generator is LSFG ("FG ENGINE" 0.1.209-0.1.234, while WFG / Win-FG could take its place). */
-        val GAME_FG_LABELS get() = listOf("METALFX", tr("CAMERA", "КАМЕРА"), "LSFG")
+        val GAME_FG_LABELS get() = listOf("METALFX", tr("카메라", "КАМЕРА"), "LSFG")
         fun gameFgIndex(engine: Int): Int = GAME_FG_CHOICES.indexOf(engine).coerceAtLeast(0)
+
+        const val PRESET_BALANCED_COOL = 0
+        const val PRESET_MAX_COOL = 1
+        const val PRESET_ULTRA = 2
 
         private const val K_MTLFX_UPSCALER = "mtlfx_upscaler"
         private const val K_GPU_TURBO = "gpu_turbo"
@@ -209,6 +275,8 @@ class LiveSettings {
         private const val K_WIDESCREEN = "widescreen"
         private const val K_GFX_PREFIX = "gfx."
         private const val K_POPULATION = "gfx_population"
+        private const val K_OPT_MIGRATED = "opt_310_migrated"
+        private const val K_ODIN3_SETUP = "odin3_first_setup_done"
 
         /**
          * The limit slider moves in steps of [FPS_STEP]: its lowest position means "off", the rest are frames per
@@ -222,7 +290,7 @@ class LiveSettings {
         fun fpsToSlider(fps: Int): Int =
             if (fps == 0) FPS_SLIDER_OFF
             else ((fps + FPS_STEP / 2) / FPS_STEP * FPS_STEP).coerceIn(FPS_LIMIT_MIN, FPS_LIMIT_MAX)
-        fun fpsSliderText(pos: Int): String = if (pos < FPS_LIMIT_MIN) tr("off", "выкл") else "$pos fps"
+        fun fpsSliderText(pos: Int): String = if (pos < FPS_LIMIT_MIN) tr("끄기", "выкл") else "$pos fps"
 
         /** Cores of this device (at most 64 fit the mask). */
         val CPU_COUNT: Int = Runtime.getRuntime().availableProcessors().coerceIn(1, 64)
@@ -248,7 +316,7 @@ class LiveSettings {
                 n % 10 in 2..4 && n % 100 !in 12..14 -> "ядра"
                 else -> "ядер"
             }
-            val head = tr("$n cores", "$n $ru")
+            val head = tr("$n 코어", "$n $ru")
             val mhz = (0 until CPU_COUNT).map { coreMaxMhz(it) }
             if (mhz.all { it == 0 }) return head
             val classes = mhz.groupBy { it }.toSortedMap().entries.joinToString(" + ") { (m, cores) ->
@@ -292,7 +360,9 @@ class LiveSettings {
                 "false" -> TURBO_OFF
                 else -> v.toIntOrNull()?.takeIf { it in TURBO_OFF..TURBO_KEEP_AWAKE } ?: TURBO_OFF
             }
-            s.adpf = int(K_ADPF, ADPF_ON).coerceIn(ADPF_OFF, ADPF_EFFICIENT)
+            val defaultAdpf = if (Build.VERSION.SDK_INT >= 35) ADPF_EFFICIENT else ADPF_ON
+            s.adpf = int(K_ADPF, defaultAdpf).coerceIn(ADPF_OFF, ADPF_EFFICIENT)
+            s.optMigrated = bool(K_OPT_MIGRATED, false)
             s.lowLatency = bool(K_LOW_LATENCY, false)
             s.unlockRefresh = bool(K_UNLOCK_REFRESH, false)
             s.padEnabled = bool(K_PAD_ENABLED, true)
@@ -324,6 +394,27 @@ class LiveSettings {
                 }
             }
             s.population = (int(K_POPULATION, 100).coerceIn(0, 100) / 5) * 5
+            s.odin3SetupDone = bool(K_ODIN3_SETUP, false)
+            if (ctx.packageName.endsWith(".odin3") && !s.odin3SetupDone) {
+                s.odin3SetupDone = true
+                if (!f.exists()) {
+                    s.applyOptPreset(PRESET_BALANCED_COOL)
+                    val lsfg = File(ctx.filesDir, "cp2077_data/lsfg/Lossless.dll")
+                    if (lsfg.isFile && lsfg.length() > 65536) {
+                        s.frameGen = 2
+                    }
+                    s.save(ctx)
+                } else {
+                    s.save(ctx)
+                }
+            }
+            if (!s.optMigrated) {
+                s.optMigrated = true
+                if (Build.VERSION.SDK_INT >= 35 && s.adpf == ADPF_ON) {
+                    s.adpf = ADPF_EFFICIENT
+                }
+                if (f.exists()) s.save(ctx)
+            }
             return s
         }
     }

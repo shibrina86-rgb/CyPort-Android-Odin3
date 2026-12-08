@@ -451,6 +451,7 @@ int qos_to_nice(int qos, bool* known) {
 // A/B switches (thread_policy.hpp). Written once at start, before the game's threads run; read relaxed.
 std::atomic<bool> g_rt_policy{true};        // D4a, new default
 std::atomic<bool> g_big_affinity{false};    // D4b, experiment
+std::atomic<bool> g_user_cpu_mask_active{false};
 std::atomic<int> g_cpu_count_override{0};   // D4c, experiment (0 = system)
 std::atomic<bool> g_staged_yield{false};    // D2, experiment
 
@@ -471,9 +472,12 @@ struct CpuLayout {
     int cpus = 0;             // cpuN directories present (cpu0 .. cpu(N-1))
     cpu_set_t big{};          // every core of a faster class than the slowest one (empty with a single class)
     int big_count = 0;
+    cpu_set_t perf_cluster{}; // >=4 high-clock (>=2.8 GHz) non-prime cores (e.g. 6x 3.53 GHz on 8 Elite)
+    int perf_count = 0;
     bool by_khz = true;       // classes by cpuinfo_max_freq; false = by cpu_capacity (the clock files are closed)
     char classes[256] = "";  // "0-1 2.02 GHz, 5-6 2.80 GHz, 2-4 3.01 GHz, 7 3.21 GHz" (slowest first)
     char big_list[64] = "";  // "2-7"
+    char perf_list[64] = ""; // "0-5"
 };
 
 uint64_t read_sys_u64(const char* path) {
@@ -519,6 +523,7 @@ const CpuLayout& cpu_layout() {
     std::call_once(s_once, [] {
         CpuLayout& l = s_layout;
         CPU_ZERO(&l.big);
+        CPU_ZERO(&l.perf_cluster);
         std::vector<std::pair<int, uint64_t>> cpus;  // (cpu, key)
         char path[96];
         for (int c = 0; c < 64; ++c) {
@@ -567,9 +572,16 @@ const CpuLayout& cpu_layout() {
             if (key != 0 && key != keys.front()) {
                 for (int c : members) CPU_SET(c, &l.big);
             }
+            // Identify a broad high-clock non-prime performance cluster (e.g. 6x 3.53 GHz Oryon-L on Snapdragon 8 Elite
+            // alongside 2x 4.32 GHz prime cores) so worker threads spread across 6 cores instead of piling on 2 prime cores.
+            if (l.by_khz && keys.size() == 2 && key == keys.front() && key >= 2800000ULL && members.size() >= 4) {
+                for (int c : members) CPU_SET(c, &l.perf_cluster);
+            }
         }
         l.big_count = CPU_COUNT(&l.big);
         cpu_set_text(l.big, l.big_list, sizeof(l.big_list));
+        l.perf_count = CPU_COUNT(&l.perf_cluster);
+        cpu_set_text(l.perf_cluster, l.perf_list, sizeof(l.perf_list));
     });
     return s_layout;
 }
@@ -699,12 +711,55 @@ void log_thread_policy_once() {
                  ? "STAGED (experiment): ~300 ns pause x4, then sched_yield to the 64th call in a row, then 50 us sleeps"
                  : "plain (each call is sched_yield)",
              qos ? "on" : "off (cyport_no_qos)");
-    CYP_LOGI("CYP_THR", "CPU layout (%s): %s | big cores (all but the slowest class): %s (%d of %d)",
+    CYP_LOGI("CYP_THR", "CPU layout (%s): %s | big cores (all but the slowest class): %s (%d of %d) | perf cluster: %s (%d)",
              l.by_khz ? "cpuinfo_max_freq" : "cpu_capacity", l.classes[0] ? l.classes : "nothing readable",
-             l.big_count ? l.big_list : "none", l.big_count, l.cpus);
+             l.big_count ? l.big_list : "none", l.big_count, l.cpus,
+             l.perf_count ? l.perf_list : "none", l.perf_count);
+}
+
+std::atomic<uint32_t> g_perf_logs{0};
+
+void bind_self_to_perf_cluster(const char* why) {
+    if (g_big_affinity.load(std::memory_order_relaxed) || g_user_cpu_mask_active.load(std::memory_order_relaxed)) {
+        return;
+    }
+    const CpuLayout& l = cpu_layout();
+    if (l.perf_count < 4) return;
+    cpu_set_t base, want;
+    base_mask(&base);
+    CPU_AND(&want, &base, &l.perf_cluster);
+    if (CPU_COUNT(&want) < 4) return;
+    if (sched_setaffinity(0, sizeof(want), &want) == 0 &&
+        g_perf_logs.fetch_add(1, std::memory_order_relaxed) < 16) {
+        char want_txt[64];
+        cpu_set_text(want, want_txt, sizeof(want_txt));
+        CYP_LOGI("CYP_THR", "Perf-cluster balance: '%s' (tid %d) -> cores %s (avoids prime-core piling)",
+                 why ? why : "?", static_cast<int>(gettid()), want_txt);
+    }
+}
+
+void unbind_perf_cluster_to_base(const char* why) {
+    if (g_big_affinity.load(std::memory_order_relaxed) || g_user_cpu_mask_active.load(std::memory_order_relaxed)) {
+        return;
+    }
+    const CpuLayout& l = cpu_layout();
+    if (l.perf_count < 4) return;
+    cpu_set_t base;
+    base_mask(&base);
+    if (sched_setaffinity(0, sizeof(base), &base) == 0 &&
+        g_perf_logs.fetch_add(1, std::memory_order_relaxed) < 16) {
+        char base_txt[64];
+        cpu_set_text(base, base_txt, sizeof(base_txt));
+        CYP_LOGI("CYP_THR", "Perf-cluster balance: '%s' (tid %d) kept on all cores %s",
+                 why ? why : "?", static_cast<int>(gettid()), base_txt);
+    }
 }
 
 }  // namespace
+
+void set_user_cpu_mask_active(bool active) {
+    g_user_cpu_mask_active.store(active, std::memory_order_relaxed);
+}
 
 void set_runtime_thread_policy(bool enabled) {
     g_rt_policy.store(enabled, std::memory_order_relaxed);
@@ -792,7 +847,11 @@ void apply_runtime_thread_policy(const char* role) {
                      src ? std::strerror(serr) : "", src ? ")" : "", kPolicyLogLimit);
         }
     }
-    if (g_big_affinity.load(std::memory_order_relaxed)) bind_self_to_big(r);  // logs its own line
+    if (g_big_affinity.load(std::memory_order_relaxed)) {
+        bind_self_to_big(r);  // logs its own line
+    } else if (std::strcmp(r, "completion") == 0 || std::strcmp(r, "audio-queue") == 0) {
+        bind_self_to_perf_cluster(name[0] ? name : r);
+    }
 }
 
 void reset_inherited_affinity() {
@@ -865,7 +924,15 @@ extern "C" int darwin_pthread_setname_np(const char* name) {
     char truncated[16];
     std::strncpy(truncated, name, 15);
     truncated[15] = '\0';
-    return linux_errno_to_darwin(pthread_setname_np(pthread_self(), truncated));
+    const int rc = pthread_setname_np(pthread_self(), truncated);
+    if (std::strncmp(truncated, "redDispatcher", 13) == 0 ||
+        std::strncmp(truncated, "AK::", 4) == 0 ||
+        std::strncmp(truncated, "GameMod", 7) == 0) {
+        bind_self_to_perf_cluster(truncated);
+    } else if (std::strncmp(truncated, "GameThread", 10) == 0) {
+        unbind_perf_cluster_to_base(truncated);
+    }
+    return linux_errno_to_darwin(rc);
 }
 
 // --- QoS classes -> Linux nice ---------------------------------------------------------------------------------

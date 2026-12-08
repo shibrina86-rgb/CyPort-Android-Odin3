@@ -268,6 +268,7 @@ void cb_commit_locked(CypMTLCommandBuffer* cb, PendingPresent& pp, fg_present::F
     if (!lock.exclusive()) {
         // Recording mode: only this command buffer (commit_needs_exclusive said it has no swapchain work).
         if (cb->cmd != VK_NULL_HANDLE) {
+            cb->cb_start_barrier_pending = false;
             flush_compute_writes_locked(cb);  // host reads / later command buffers see the last dispatches
             vkEndCommandBuffer(cb->cmd);
         }
@@ -289,12 +290,14 @@ void cb_commit_locked(CypMTLCommandBuffer* cb, PendingPresent& pp, fg_present::F
     }
     flush_compute_writes_locked(cb);  // host reads / later command buffers see the last dispatches
     cb_record_present_locked(cb, fg_frame);
+    cb->cb_start_barrier_pending = false;
     vkEndCommandBuffer(cb->cmd);
     cb_submit_locked(cb, pp, fg_frame);
 }
 
 // The present's swapchain work at the end of a presenting command buffer (exclusive commits only).
 void cb_record_present_locked(CypMTLCommandBuffer* cb, fg_present::Frame& fg_frame) CYP_REQUIRES(g_vk_cmd_mtx) {
+    ensure_cb_start_barrier_locked(cb);
     const char* present_sync = "none";
     if (cb->pending_present && cb->pending_present->composite) {
         // Generated frames first (they lie before this frame in time), then the frame itself.
@@ -376,57 +379,55 @@ void cb_submit_locked(CypMTLCommandBuffer* cb, PendingPresent& pp, fg_present::F
         while (qw > mx && !g_stat_qlock_wait_max_ns.compare_exchange_weak(mx, qw, std::memory_order_relaxed)) {
         }
     }
-    if (!owned.prior_cmds.empty()) {
-        for (VkCommandBuffer pcmd : owned.prior_cmds) {
-            VkSubmitInfo psi{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-            if (acquire_pending) {
-                psi.waitSemaphoreCount = 1;
-                psi.pWaitSemaphores = &cb->acquire_sem;
-                psi.pWaitDstStageMask = &wait_stage;
-                acquire_pending = false;
-            }
-            psi.commandBufferCount = 1;
-            psi.pCommandBuffers = &pcmd;
-            sub_res = vkQueueSubmit(g_vk->graphics_queue(), 1, &psi, VK_NULL_HANDLE);
-            if (sub_res != VK_SUCCESS) break;
-        }
-    }
-    if (sub_res == VK_SUCCESS) {
-        // Waits: this frame's swapchain image (unless an earlier chunk already waited) and the images of the
-        // generated frames; signals: one semaphore per present (a present consumes the one it waits on).
-        VkSemaphore wait_sems[1 + fg_present::kMaxGen];
-        VkPipelineStageFlags wait_stages[1 + fg_present::kMaxGen];
-        uint32_t n_wait = 0;
+    // Submit prior_cmds (from heavy compute TDR splits) and cb->cmd in one vkQueueSubmit call while keeping
+    // separate VkSubmitInfo entries so each split stays in its own IB.
+    std::vector<VkSubmitInfo> submits;
+    submits.reserve(owned.prior_cmds.size() + 1);
+    for (size_t i = 0; i < owned.prior_cmds.size(); ++i) {
+        VkSubmitInfo psi{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         if (acquire_pending) {
-            wait_sems[n_wait] = cb->acquire_sem;
-            wait_stages[n_wait++] = wait_stage;
+            psi.waitSemaphoreCount = 1;
+            psi.pWaitSemaphores = &cb->acquire_sem;
+            psi.pWaitDstStageMask = &wait_stage;
+            acquire_pending = false;
         }
-        VkSemaphore signal_sems[1 + fg_present::kMaxGen];
-        uint32_t n_signal = 0;
-        VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-        si.commandBufferCount = 1;
-        si.pCommandBuffers = &cb->cmd;
-        if (cb->pending_present) {
-            if (cb->render_done_sem == VK_NULL_HANDLE) {
-                cb->render_done_sem = new_done;
-                new_done = VK_NULL_HANDLE;
-            }
-            signal_sems[n_signal++] = cb->render_done_sem;
-        }
-        for (uint32_t g = 0; g < fg_frame.count; ++g) {
-            wait_sems[n_wait] = fg_frame.acquire_sem[g];
-            wait_stages[n_wait++] = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-            fg_frame.done_sem[g] = new_gen[g];
-            new_gen[g] = VK_NULL_HANDLE;
-            signal_sems[n_signal++] = fg_frame.done_sem[g];
-        }
-        si.waitSemaphoreCount = n_wait;
-        si.pWaitSemaphores = n_wait ? wait_sems : nullptr;
-        si.pWaitDstStageMask = n_wait ? wait_stages : nullptr;
-        si.signalSemaphoreCount = n_signal;
-        si.pSignalSemaphores = n_signal ? signal_sems : nullptr;
-        sub_res = vkQueueSubmit(g_vk->graphics_queue(), 1, &si, cb->fence);
+        psi.commandBufferCount = 1;
+        psi.pCommandBuffers = &owned.prior_cmds[i];
+        submits.push_back(psi);
     }
+    VkSemaphore wait_sems[1 + fg_present::kMaxGen];
+    VkPipelineStageFlags wait_stages[1 + fg_present::kMaxGen];
+    uint32_t n_wait = 0;
+    if (acquire_pending) {
+        wait_sems[n_wait] = cb->acquire_sem;
+        wait_stages[n_wait++] = wait_stage;
+    }
+    VkSemaphore signal_sems[1 + fg_present::kMaxGen];
+    uint32_t n_signal = 0;
+    VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    si.commandBufferCount = 1;
+    si.pCommandBuffers = &cb->cmd;
+    if (cb->pending_present) {
+        if (cb->render_done_sem == VK_NULL_HANDLE) {
+            cb->render_done_sem = new_done;
+            new_done = VK_NULL_HANDLE;
+        }
+        signal_sems[n_signal++] = cb->render_done_sem;
+    }
+    for (uint32_t g = 0; g < fg_frame.count; ++g) {
+        wait_sems[n_wait] = fg_frame.acquire_sem[g];
+        wait_stages[n_wait++] = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        fg_frame.done_sem[g] = new_gen[g];
+        new_gen[g] = VK_NULL_HANDLE;
+        signal_sems[n_signal++] = fg_frame.done_sem[g];
+    }
+    si.waitSemaphoreCount = n_wait;
+    si.pWaitSemaphores = n_wait ? wait_sems : nullptr;
+    si.pWaitDstStageMask = n_wait ? wait_stages : nullptr;
+    si.signalSemaphoreCount = n_signal;
+    si.pSignalSemaphores = n_signal ? signal_sems : nullptr;
+    submits.push_back(si);
+    sub_res = vkQueueSubmit(g_vk->graphics_queue(), static_cast<uint32_t>(submits.size()), submits.data(), cb->fence);
     qlock.unlock();
     cb->queued_ns = mono_now_ns();
     {

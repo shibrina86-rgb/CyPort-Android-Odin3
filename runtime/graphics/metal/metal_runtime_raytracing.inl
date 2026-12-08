@@ -327,6 +327,7 @@ void* cb_accel_encoder(CypMTLCommandBuffer* cb, objc::SEL) {
     e->cmd_buf = cb;
     if (cb) {
         RecGuard rg(cb);
+        ensure_cb_start_barrier_locked(cb);
         flush_compute_writes_locked(cb);  // the buffers a build reads may have been written by dispatches / copies
         ++cb->enc_since_rp;
     }
@@ -460,6 +461,7 @@ void encode_build(AccelEncoder* e, AccelStruct* src, AccelStruct* dst, objc::Obj
     const VkAccelerationStructureBuildRangeInfoKHR* ranges = b.ranges.data();
     {
         RecGuard rg(e->cmd_buf);
+        ensure_cb_start_barrier_locked(e->cmd_buf);
         flush_compute_writes_locked(e->cmd_buf);
         vkCmdBuildAccelerationStructuresKHR(e->cmd_buf->cmd, 1, &b.info, &ranges);
         // Later commands of this command buffer read the structure (a top-level build its instances' structures,
@@ -537,6 +539,7 @@ void enc_write_compacted(AccelEncoder* e, objc::SEL, AccelStruct* a, CypMTLBuffe
     uint64_t wb, we;
     xfer_range(buf->vk_buf, offset, wide ? 8 : 4, wb, we);
     RecGuard rg(e->cmd_buf);
+    ensure_cb_start_barrier_locked(e->cmd_buf);
     flush_compute_writes_locked(e->cmd_buf);
     vkCmdResetQueryPool(e->cmd_buf->cmd, g_compact_pool, query, 1);
     vkCmdWriteAccelerationStructuresPropertiesKHR(e->cmd_buf->cmd, 1, &a->handle,

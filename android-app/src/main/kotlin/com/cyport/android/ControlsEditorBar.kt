@@ -43,10 +43,10 @@ class ControlsEditorBar(private val activity: Activity, private val onDone: () -
         addView(ui.row(
             ui.ghost("−", Cyber.CYAN) { target?.scaleSelected(1f / 1.1f) },
             ui.ghost("+", Cyber.CYAN) { target?.scaleSelected(1.1f) },
-            ui.ghost(tr("Reset button", "Сброс кнопки"), Cyber.CYAN) { target?.resetSelected() },
-            ui.ghost(tr("Reset all", "Сбросить всё"), Cyber.RED) { target?.resetAll() },
+            ui.ghost(tr("버튼 초기화", "Сброс кнопки"), Cyber.CYAN) { target?.resetSelected() },
+            ui.ghost(tr("전체 초기화", "Сбросить всё"), Cyber.RED) { target?.resetAll() },
             ui.ghost("⇅", Cyber.MUTED) { flip() },
-            ui.ghost(tr("Done", "Готово"), Cyber.YELLOW) { onDone() },
+            ui.ghost(tr("완료", "Готово"), Cyber.YELLOW) { onDone() },
             gap = 6,
         ))
     }
@@ -64,17 +64,17 @@ class ControlsEditorBar(private val activity: Activity, private val onDone: () -
 
     private fun showSelection(item: EditableControlsView.Item?) {
         info.text = if (item == null) {
-            tr("Drag a control with one finger; pinch with two fingers to resize it. Tap a control to select it.",
+            tr("한 손가락으로 조작 버튼을 옮기고 두 손가락으로 크기를 조절하세요. 버튼을 누르면 선택됩니다.",
                 "Перетащите кнопку одним пальцем, двумя пальцами — размер. Коснитесь кнопки, чтобы выбрать её.")
         } else {
-            tr("Selected: ${item.label} — ${(item.scale * 100).roundToInt()} %",
+            tr("선택: ${item.label} · ${(item.scale * 100).roundToInt()} %",
                 "Выбрано: ${item.label} — ${(item.scale * 100).roundToInt()} %")
         }
     }
 
     fun show(view: EditableControlsView, schemeName: String) {
         target = view
-        title.text = tr("LAYOUT EDITOR // $schemeName", "РЕДАКТОР РАСКЛАДКИ // $schemeName")
+        title.text = tr("배치 편집 // $schemeName", "РЕДАКТОР РАСКЛАДКИ // $schemeName")
         view.onSelectionChanged = { showSelection(it) }
         showSelection(null)
         root.visibility = View.VISIBLE

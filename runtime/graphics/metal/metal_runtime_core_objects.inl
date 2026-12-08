@@ -407,6 +407,9 @@ struct CypMTLCommandBuffer : objc::ObjcObject {
     // A dispatch was recorded into `cmd` and its writes are not yet made visible to non-compute consumers (draws,
     // copies, indirect arguments, the host): see flush_compute_writes_locked.
     bool compute_finish_pending = false;
+    // The first command in `cmd` must synchronize prior command buffers on the queue; render pass deps[0],
+    // compute prologue (full), and xfer_begin_locked subsume it without a full ALL_COMMANDS->ALL_COMMANDS barrier.
+    bool cb_start_barrier_pending = false;
     // Blit-encoder buffer copies / fills were recorded into `cmd` and their writes are not yet made visible to
     // non-transfer consumers (flush_compute_writes_locked records that barrier). xfer_ranges: GPU address ranges they
     // read / wrote since the last barrier in front of a transfer; a further buffer copy whose ranges overlap none of

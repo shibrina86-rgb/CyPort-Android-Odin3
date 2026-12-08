@@ -690,11 +690,16 @@ bool VkContext::init(ANativeWindow* window, uint32_t width, uint32_t height, con
     // id 0, and both Mali runs lost the device (translation faults) with ray query enabled. Without the extensions the
     // game sees no ray tracing support and keeps its rasterised paths. Other vendors: unchanged.
     const bool mali_rt_blocked = props.vendorID == 0x13B5 && !mali_ray_query_;
+    const bool turnip_rt_blocked = driver_is_turnip_ && !turnip_ray_query_;
     if (rt_usable && ray_query_requested_ && mali_rt_blocked) {
         CYP_LOGW(kTag, "Ray query: ARM Mali -> NOT enabled (ray tracing on Mali is unverified; marker file "
                        "cyport_mali_rt turns it on)");
     }
-    if (rt_usable && ray_query_requested_ && !mali_rt_blocked) {
+    if (rt_usable && ray_query_requested_ && turnip_rt_blocked) {
+        CYP_LOGW(kTag, "Ray query: Mesa Turnip -> NOT enabled (Turnip A8xx hangs/loses device on large BVH and ray "
+                       "queries; marker file cyport_turnip_rt turns it on)");
+    }
+    if (rt_usable && ray_query_requested_ && !mali_rt_blocked && !turnip_rt_blocked) {
         en_as.accelerationStructure = VK_TRUE;
         en_rq.rayQuery = VK_TRUE;
         en_as.pNext = &en_rq;

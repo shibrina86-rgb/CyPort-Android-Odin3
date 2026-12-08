@@ -232,6 +232,10 @@ MarkerSettings read_marker_settings(const std::string& game_root, const std::str
         m.mali_rt = true;
         CYP_LOGW(kTag, "%s exists: ray query is enabled on ARM Mali too (unverified there)", p.c_str());
     }
+    if (const std::string p = marker("cyport_turnip_rt"); file_exists(p)) {
+        m.turnip_rt = true;
+        CYP_LOGW(kTag, "%s exists: ray query is enabled on Mesa Turnip too", p.c_str());
+    }
     // Forensic runs on Mali record every draw's buffer arguments (CPU only; Mali has no VK_AMD_buffer_marker), so a
     // DEVICE_LOST fault address can be traced to the draw that was given the bad pointer. This file turns that off.
     if (const std::string p = marker("cyport_no_mali_draw_records"); file_exists(p)) {

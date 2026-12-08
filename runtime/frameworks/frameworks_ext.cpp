@@ -330,7 +330,8 @@ void cf_array_append(CFMutableArr* a, const void* val) {
     if (a) a->items.push_back(const_cast<void*>(val));
 }
 void* cf_locale_preferred_langs() {
-    auto* a = static_cast<CFMutableArr*>(cf_array_create_mutable(nullptr, 1, nullptr));
+    auto* a = static_cast<CFMutableArr*>(cf_array_create_mutable(nullptr, 2, nullptr));
+    a->items.push_back(make_cf_const("ko-KR"));
     a->items.push_back(make_cf_const("en-US"));
     return a;
 }

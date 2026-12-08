@@ -2,12 +2,27 @@
   <img src="android-app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="128" alt="CyPort-Android icon">
 </p>
 
-<h1 align="center">CyPort-Android</h1>
+<h1 align="center">CyPort-Android (AYN Odin 3 Edition)</h1>
 
 <p align="center">
-  Runs the <b>macOS (Apple silicon) build of Cyberpunk 2077</b> natively on Android ARM64 phones,<br>
-  with no CPU emulation and no virtual machine.
+  Runs the <b>macOS (Apple silicon) build of Cyberpunk 2077</b> natively on Android ARM64 devices,<br>
+  optimized for <b>AYN Odin 3 / Odin 3 Portal (Snapdragon 8 Elite, Adreno 830, Android 15)</b>.
 </p>
+
+## Odin 3 전용 판 (Odin 3 Edition) 안내
+
+- **패키지명**: `com.cyport.android.odin3` (`사이버펑크 2077 Odin3`) — 기존 `com.cyport.android` 앱과 나란히 별도 설치 가능 (`/sdcard/cyport-android` 게임 데이터 및 세이브 공유).
+- **Odin 3 / Adreno 830 주요 최적화**:
+  - Turnip Gen8 V39-patched 드라이버 내장 및 자동 선택, 포렌식 GPU 브레드크럼 비활성화, Ray Query 기본 비활성화
+  - 지연 `cb_start_barrier`, 렌더 패스 `HOST_BIT` 통합, 연속 compute encoder 플러시 지연, 단일 `vkQueueSubmit` 배치, FP16 프래그먼트 셰이더 (`RelaxedPrecision`)
+  - `redDispatcher` / `AK` / `GameMod` 코어 `0-5` 분산 배치, `800 ns` 세마포어 스핀, Android 15 `ADPF_EFFICIENT`
+  - 한국어 UI + 원터치 발열·성능 프리셋 (`균형 저발열 (추천)`, `최대 성능·초저발열`, `원본(울트라)`) — 첫 실행 시 `균형 저발열` 자동 적용
+- **`Lossless.dll` (LSFG 프레임 생성)**:
+  - 저작권 준수를 위해 공개 저장소와 GitHub 릴리스 APK에는 `Lossless.dll`이 포함되지 않습니다.
+  - 기기의 `/sdcard/cyport-android/Lossless.dll` 경로에 두면 첫 실행 시 자동으로 인식·복사되며, 런처 `그래픽` 탭에서 직접 선택할 수도 있습니다.
+- **업스트림([K1rAQu/CyPort-Android](https://github.com/K1rAQu/CyPort-Android)) 선택형 연동 및 앱 내 업데이트**:
+  - **GitHub 저장소**: `Sync Upstream CyPort-Android` 워크플로우가 6시간마다(또는 수동 실행 시) 업스트림 커밋을 확인해 `main`을 덮어쓰지 않고 **Pull Request**로 생성합니다. 사용자가 PR을 **Merge**하면 `Build Odin3 APK`가 자동으로 Odin 3 APK를 빌드·릴리스합니다(원치 않으면 PR Close).
+  - **Odin 3 기기 앱 내**: `시스템 -> 06 앱 업데이트`에서 **실행 시 자동 확인 ON/OFF**, **지금 업데이트 확인**, 새 버전 감지 시 **업데이트 설치 / 나중에 / 이 버전 건너뛰기**를 직접 선택할 수 있습니다.
 
 ---
 

@@ -21,6 +21,7 @@ std::atomic<bool> g_relax_on{false};
 std::mutex g_relax_mtx;
 bool g_relax_fs = false, g_relax_cs = false;  // whole stages
 std::vector<std::string> g_relax_tags;        // tag prefixes
+std::vector<std::string> g_relax_exclude_tags;  // !tag exclusions
 std::atomic<uint64_t> g_relax_modules{0}, g_relax_candidates{0}, g_relax_done{0};
 
 constexpr uint32_t kSpirvMagic = 0x07230203u;
@@ -453,10 +454,12 @@ void set_relaxed_precision(bool on, const char* filter) {
     std::lock_guard lk(g_relax_mtx);
     g_relax_fs = g_relax_cs = false;
     g_relax_tags.clear();
+    g_relax_exclude_tags.clear();
     std::string word;
     auto flush = [&] {
         if (word == "fs") g_relax_fs = true;
         else if (word == "cs") g_relax_cs = true;
+        else if (word.size() > 1 && word[0] == '!') g_relax_exclude_tags.push_back(word.substr(1));
         else if (!word.empty()) g_relax_tags.push_back(word);
         word.clear();
     };
@@ -469,11 +472,13 @@ void set_relaxed_precision(bool on, const char* filter) {
     g_relax_on.store(on, std::memory_order_release);
     std::string tags;
     for (const std::string& t : g_relax_tags) tags += " " + t;
-    CYP_LOGW(kTag, "RelaxedPrecision (P3) %s: %s%s%s%s -- experiment, fp16 math where results never reach coordinates, "
+    std::string ex_tags;
+    for (const std::string& t : g_relax_exclude_tags) ex_tags += " !" + t;
+    CYP_LOGW(kTag, "RelaxedPrecision (P3) %s: %s%s%s%s%s -- experiment, fp16 math where results never reach coordinates, "
              "addresses, comparisons or depth and are not computed from integers, gl_FragCoord or constants fp16 "
              "does not hold", on ? "on" : "off", g_relax_fs ? "every fragment shader; " : "",
              g_relax_cs ? "every compute shader; " : "", g_relax_tags.empty() ? "" : "shaders",
-             tags.c_str());
+             tags.c_str(), ex_tags.c_str());
 }
 
 void maybe_relax_precision(const MetallibFunction& fn, std::vector<uint32_t>& spirv) {
@@ -483,6 +488,9 @@ void maybe_relax_precision(const MetallibFunction& fn, std::vector<uint32_t>& sp
     bool listed = false;
     {
         std::lock_guard lk(g_relax_mtx);
+        for (const std::string& e : g_relax_exclude_tags) {
+            if (tag.compare(0, e.size(), e) == 0) return;
+        }
         for (const std::string& t : g_relax_tags) listed = listed || tag.compare(0, t.size(), t) == 0;
         if (!listed && !(fn.stage == ShaderStage::Fragment ? g_relax_fs : g_relax_cs)) return;
     }

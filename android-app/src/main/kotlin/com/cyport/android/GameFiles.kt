@@ -143,17 +143,16 @@ object GameFiles {
     /** The details for the dialog: what is missing or damaged, and what to do. */
     fun report(r: Result): String {
         val sb = StringBuilder()
-        sb.append(tr("Game folder: ${r.root}\n", "Папка игры: ${r.root}\n"))
+        sb.append(tr("게임 폴더: ${r.root}\n", "Папка игры: ${r.root}\n"))
         if (r.noList) {
-            sb.append(tr("The list of game files is missing from the app: nothing was checked.",
+            sb.append(tr("앱에 게임 파일 목록이 없어 검사하지 못했습니다.",
                 "Списка файлов игры нет в приложении — ничего не проверено."))
             return sb.toString()
         }
-        sb.append(tr("Checked ${r.checkedFiles} files (${gib(r.checkedBytes)}).\n",
+        sb.append(tr("파일 ${r.checkedFiles}개 검사 (${gib(r.checkedBytes)}).\n",
             "Проверено файлов: ${r.checkedFiles} (${gib(r.checkedBytes)}).\n"))
         if (wrongExecutable(r)) {
-            sb.append(tr("\nThe game's executable has another size than the supported build. CyPort runs Cyberpunk 2077 " +
-                "2.5.0 for Mac (GOG); another version or a damaged copy does not start.\n",
+            sb.append(tr("\n실행 파일 크기가 지원 버전과 다릅니다. CyPort는 macOS GOG 2.5.0을 지원합니다. 다른 버전이거나 손상된 파일이면 실행되지 않습니다.\n",
                 "\nИсполняемый файл игры другого размера, чем у поддерживаемой сборки. CyPort запускает Cyberpunk 2077 " +
                     "2.5.0 для Mac (GOG); другая версия или повреждённая копия не запустится.\n"))
         }
@@ -165,7 +164,7 @@ object GameFiles {
                 items.forEach { p ->
                     val name = p.path.substringAfterLast('/')
                     val note = when {
-                        name == "lang_*_voice.archive" -> tr("  (no voice-over language at all)", "  (нет ни одного языка озвучки)")
+                        name == "lang_*_voice.archive" -> tr("  (설치된 음성 언어가 없습니다)", "  (нет ни одного языка озвучки)")
                         p.expected > 0 -> "  (${size(p.expected)})"
                         else -> ""
                     }
@@ -175,27 +174,26 @@ object GameFiles {
         }
         val damaged = r.problems.filter { !it.missing }
         if (damaged.isNotEmpty()) {
-            sb.append(tr("\nWRONG SIZE - copied incompletely or another version (${damaged.size}):\n",
+            sb.append(tr("\n크기 오류: 복사 누락 또는 다른 버전 (${damaged.size}개):\n",
                 "\nНЕВЕРНЫЙ РАЗМЕР — скопирован не до конца или другая версия (${damaged.size}):\n"))
             damaged.forEach { p ->
                 // Rounded sizes, or the exact bytes when rounding hides the difference.
                 val (a, e) = size(p.actual).let { a -> val e = size(p.expected)
                     if (a != e) a to e else tr("${p.actual} B", "${p.actual} Б") to tr("${p.expected} B", "${p.expected} Б") }
-                sb.append(tr("  ${p.path}\n    is $a, must be $e\n", "  ${p.path}\n    сейчас $a, должно быть $e\n"))
+                sb.append(tr("  ${p.path}\n    현재 $a, 필요 $e\n", "  ${p.path}\n    сейчас $a, должно быть $e\n"))
             }
         }
         if (!r.ok) {
-            sb.append(tr("\nCopy the game folder again, completely: the paths above are inside the game folder " +
-                "(the one with Cyberpunk2077.app), e.g. ${r.root}/archive/mac/content/*.archive.\n",
+            sb.append(tr("\n게임 폴더 전체를 다시 복사하세요. 위 경로는 Cyberpunk2077.app이 있는 폴더 기준입니다. 예: ${r.root}/archive/mac/content/*.archive.\n",
                 "\nСкопируйте папку игры заново и целиком: пути выше — внутри папки игры (той, где " +
                     "Cyberpunk2077.app), например ${r.root}/archive/mac/content/*.archive.\n"))
         }
         if (!r.ep1Installed) {
-            sb.append(tr("\nPhantom Liberty (archive/mac/ep1) is not installed: the base game starts without it.\n",
+            sb.append(tr("\n팬텀 리버티 (archive/mac/ep1) 미설치: 기본 게임만 실행합니다.\n",
                 "\nPhantom Liberty (archive/mac/ep1) не установлен — базовая игра запустится без него.\n"))
         }
         if (r.voicesAbsent.isNotEmpty()) {
-            sb.append(tr("\nVoice-over packs not installed (not needed unless that language is chosen):\n",
+            sb.append(tr("\n설치되지 않은 음성 언어 (해당 언어를 선택하지 않으면 불필요):\n",
                 "\nНе установлены пакеты озвучки (не нужны, если этот язык не выбран):\n"))
             r.voicesAbsent.forEach { sb.append("  $it\n") }
         }

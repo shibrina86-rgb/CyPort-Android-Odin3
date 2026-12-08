@@ -26,10 +26,26 @@ class LogFileProvider : ContentProvider() {
                 .authority(authority(ctx))
                 .appendPath(file.name)
                 .build()
+
+        fun uriForUpdateApk(ctx: Context, file: File): Uri =
+            Uri.Builder()
+                .scheme("content")
+                .authority(authority(ctx))
+                .appendPath("updates")
+                .appendPath(file.name)
+                .build()
     }
 
-    private fun resolveSafeLogFile(uri: Uri): File {
+    private fun resolveSafeFile(uri: Uri): File {
         val ctx = context ?: throw FileNotFoundException("No context")
+        val segs = uri.pathSegments
+        if (segs.size == 2 && segs[0] == "updates") {
+            val name = segs[1].takeIf { !it.contains('/') && !it.contains("..") && it.endsWith(".apk") }
+                ?: throw FileNotFoundException("Invalid update URI: $uri")
+            val upd = File(File(ctx.cacheDir, "updates"), name)
+            if (upd.exists() && upd.isFile) return upd
+            throw FileNotFoundException("Update APK not found: $name")
+        }
         val name = uri.lastPathSegment?.takeIf { !it.contains('/') && !it.contains("..") }
             ?: throw FileNotFoundException("Invalid log URI: $uri")
 
@@ -44,10 +60,15 @@ class LogFileProvider : ContentProvider() {
 
     override fun onCreate(): Boolean = true
 
-    override fun getType(uri: Uri): String = "text/plain"
+    override fun getType(uri: Uri): String =
+        if (uri.lastPathSegment?.endsWith(".apk", ignoreCase = true) == true) {
+            "application/vnd.android.package-archive"
+        } else {
+            "text/plain"
+        }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-        val file = resolveSafeLogFile(uri)
+        val file = resolveSafeFile(uri)
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
@@ -58,7 +79,7 @@ class LogFileProvider : ContentProvider() {
         selectionArgs: Array<out String>?,
         sortOrder: String?,
     ): Cursor {
-        val file = resolveSafeLogFile(uri)
+        val file = resolveSafeFile(uri)
         val cols = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
         val cursor = MatrixCursor(cols, 1)
         val row = Array<Any?>(cols.size) { i ->

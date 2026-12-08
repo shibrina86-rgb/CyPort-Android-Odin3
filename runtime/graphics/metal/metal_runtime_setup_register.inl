@@ -1636,6 +1636,7 @@ void register_metal_framework(loader::SymbolResolver& resolver, vk::VkContext* v
         }
         // Recording mode (blit_needs_exclusive): only this command buffer is touched.
         RecOrExclusive cmd_lock(be->cmd_buf, blit_needs_exclusive(nullptr), kExBlitTexBuf);
+        ensure_cb_start_barrier_locked(be->cmd_buf);
         flush_compute_writes_locked(be->cmd_buf);  // deferred buffer copies: ordered like before
         transfer_barrier_in(be->cmd_buf->cmd);
         VkBufferCopy bc{soff, doff, bytes};
@@ -1689,6 +1690,7 @@ void register_metal_framework(loader::SymbolResolver& resolver, vk::VkContext* v
             job.dst_addr = dec->vk_buf.device_address;
             {
                 RecOrExclusive cmd_lock(be->cmd_buf, blit_needs_exclusive(dst), kExBlitUpload);
+                ensure_cb_start_barrier_locked(be->cmd_buf);
                 flush_compute_writes_locked(be->cmd_buf);  // closes an open upload run, flushes deferred work
                 bcn::record(be->cmd_buf->cmd, pipe, job);
                 adopt_cb_transient(be->cmd_buf, dec, /*returned_to_game=*/false);  // freed once the buffer completed
@@ -1755,6 +1757,7 @@ void register_metal_framework(loader::SymbolResolver& resolver, vk::VkContext* v
                 }
             }
             if (!joins) {
+                ensure_cb_start_barrier_locked(cb);
                 flush_compute_writes_locked(cb);  // closes the previous run; flushes deferred dispatches / buffer copies
                 cmd_transition_image(cb->cmd, dst->vk_img.image, VK_IMAGE_ASPECT_COLOR_BIT, dst->vk_img.mip_levels,
                                      dst->vk_img.array_layers, layout_now(dst->vk_img),
@@ -1861,6 +1864,7 @@ void register_metal_framework(loader::SymbolResolver& resolver, vk::VkContext* v
         // Recording mode unless src is a swapchain image (blit_needs_exclusive).
         RecOrExclusive cmd_lock(be->cmd_buf, blit_needs_exclusive(src), kExBlitReadback);
         g_stat_layout_site[kLaySiteReadback].fetch_add(2, std::memory_order_relaxed);
+        ensure_cb_start_barrier_locked(be->cmd_buf);
         flush_compute_writes_locked(be->cmd_buf);  // deferred buffer copies: ordered like before
         VkCommandBuffer cmd = be->cmd_buf->cmd;
         transfer_barrier_in(cmd);
@@ -2016,6 +2020,7 @@ void register_metal_framework(loader::SymbolResolver& resolver, vk::VkContext* v
         }
         VkCommandBuffer cmd = be->cmd_buf->cmd;
         g_stat_layout_site[kLaySiteTexCopy].fetch_add(same_image ? 2 : 4, std::memory_order_relaxed);
+        ensure_cb_start_barrier_locked(be->cmd_buf);
         flush_compute_writes_locked(be->cmd_buf);  // deferred buffer copies: ordered like before
         cmd_transition_image(cmd, si.image, saspect, si.mip_levels, si.array_layers, layout_now(si), src_xfer);
         if (!same_image) {
@@ -2176,6 +2181,7 @@ void register_metal_framework(loader::SymbolResolver& resolver, vk::VkContext* v
             // Recording mode unless t is a swapchain image (blit_needs_exclusive).
             RecOrExclusive cmd_lock(be->cmd_buf, blit_needs_exclusive(t), kExMipmap);
             g_stat_layout_site[kLaySiteMipmap].fetch_add(1, std::memory_order_relaxed);
+            ensure_cb_start_barrier_locked(be->cmd_buf);
             flush_compute_writes_locked(be->cmd_buf);  // deferred buffer copies: ordered like before
             VkCommandBuffer cmd = be->cmd_buf->cmd;
             transfer_barrier_in(cmd);

@@ -2051,6 +2051,7 @@ bool init_vulkan(const RunnerConfig& cfg, const MarkerSettings& m, const gfx::vk
     if (gfx::framegen::armed()) vk_ctx.set_extra_swapchain_images(2);
     vk_ctx.set_ray_query_requested(ray_query_requested);
     vk_ctx.set_mali_ray_query(m.mali_rt);  // ARM Mali: ray query stays off without cyport_mali_rt (VkContext::init)
+    vk_ctx.set_turnip_ray_query(m.turnip_rt);  // Mesa Turnip: ray query stays off without cyport_turnip_rt
     vk_ctx.set_prerotate(m.prerotate);
     vk_ctx.set_present_unlocked(gfx::metal::present_unlocked_requested());  // in-game setting, sent before the start
     // docs/runtime-audit.md M1/M3: buffers and images in the GPU allocator's blocks (A/B bit: own allocations + P10).

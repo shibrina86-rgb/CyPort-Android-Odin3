@@ -2,6 +2,7 @@
 #include <dirent.h>
 #include <jni.h>
 #include <sched.h>
+#include <unistd.h>
 
 #include <cerrno>
 #include <cstdlib>
@@ -10,6 +11,7 @@
 
 #include "core/device_info.hpp"
 #include "core/logger.hpp"
+#include "darwin/thread_policy.hpp"
 #include "frameworks/frameworks_core.hpp"
 #include "game/cp2077_cvars.hpp"
 #include "game/cp2077_runner.hpp"
@@ -373,6 +375,8 @@ Java_com_cyport_android_CyPortJni_nativeSetCpuAffinity(JNIEnv* /*env*/, jclass /
         CYP_LOGW("CYP_JNI", "CPU affinity: empty mask ignored");
         return -1;
     }
+    const long online = sysconf(_SC_NPROCESSORS_ONLN);
+    cyport::darwin::set_user_cpu_mask_active(online > 0 && cores < online);
     int threads = 0, failed = 0, first_errno = 0;
     if (DIR* dir = opendir("/proc/self/task")) {
         while (dirent* e = readdir(dir)) {

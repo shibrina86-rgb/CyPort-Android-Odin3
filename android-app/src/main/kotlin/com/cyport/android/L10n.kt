@@ -30,4 +30,4 @@ object L10n {
 }
 
 /** The text in the interface language: [en] by default, [ru] when the player chose Russian. */
-fun tr(en: String, ru: String): String = if (L10n.russian) ru else en
+fun tr(en: String, ru: String): String = if (L10n.russian) ru else KoreanText.get(en)

@@ -1817,6 +1817,7 @@ bool record_locked(CypMTLCommandBuffer* cb, CypMTLTexture* depth, CypMTLTexture*
     const VkDescriptorSet set = fgen::write_set(fgen::kSnap, bind, ii, 4);
     {
         RecGuard rg(cb);
+        ensure_cb_start_barrier_locked(cb);
         flush_compute_writes_locked(cb);
         VkCommandBuffer cmd = cb->cmd;
         interp_to_home(cmd, depth);
@@ -2091,6 +2092,7 @@ void remember(const CypMTLFXFrameInterpolator* f, CypMTLCommandBuffer* cb, uint6
     }
     const uint32_t i = static_cast<uint32_t>(n & 1);
     RecGuard rg(cb);
+    ensure_cb_start_barrier_locked(cb);
     flush_compute_writes_locked(cb);
     VkCommandBuffer cmd = cb->cmd;
     interp_to_home(cmd, cur);
@@ -2232,6 +2234,7 @@ const char* interpolate_vectors(CypMTLFXFrameInterpolator* f, CypMTLCommandBuffe
     const VkDescriptorSet gset = fgen::write_set(fgen::kGather, gbind, gii, 6);
 
     RecGuard rg(cb);
+    ensure_cb_start_barrier_locked(cb);
     flush_compute_writes_locked(cb);
     VkCommandBuffer cmd = cb->cmd;
     interp_to_home(cmd, cur);
@@ -2325,6 +2328,7 @@ const char* interpolate_lsfg(CypMTLFXFrameInterpolator* f, CypMTLCommandBuffer* 
     if (gen > 0 && !copyable && !(vk_format_features(out->vk_img.format) & VK_FORMAT_FEATURE_BLIT_DST_BIT)) gen = 0;
 
     RecGuard rg(cb);
+    ensure_cb_start_barrier_locked(cb);
     flush_compute_writes_locked(cb);
     VkCommandBuffer cmd = cb->cmd;
     const VkImageLayout home = layout_now(cur->vk_img);
@@ -2421,6 +2425,7 @@ const char* interpolate_reproject(CypMTLFXFrameInterpolator* f, CypMTLCommandBuf
     pc.extra[0] = static_cast<float>(w.prev_weight);
 
     RecGuard rg(cb);
+    ensure_cb_start_barrier_locked(cb);
     flush_compute_writes_locked(cb);
     VkCommandBuffer cmd = cb->cmd;
     interp_to_home(cmd, cur);
@@ -2678,6 +2683,7 @@ void interpolate_copy(CypMTLFXFrameInterpolator* f, CypMTLCommandBuffer* cb) {
     const VkImageLayout src_after = tex_home_layout(src);
     const VkImageLayout dst_after = tex_home_layout(dst);
     RecGuard rg(cb);
+    ensure_cb_start_barrier_locked(cb);
     flush_compute_writes_locked(cb);
     VkCommandBuffer cmd = cb->cmd;
     cmd_transition_image(cmd, src->vk_img.image, VK_IMAGE_ASPECT_COLOR_BIT, src->vk_img.mip_levels,

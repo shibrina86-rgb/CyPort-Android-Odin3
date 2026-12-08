@@ -50,7 +50,7 @@ class GameKeepAliveService : Service() {
             L10n.load(this)
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, tr("Game running", "Игра запущена"), NotificationManager.IMPORTANCE_LOW).apply {
+                NotificationChannel(CHANNEL_ID, tr("게임 실행 중", "Игра запущена"), NotificationManager.IMPORTANCE_LOW).apply {
                     setShowBadge(false)
                 },
             )
@@ -62,7 +62,7 @@ class GameKeepAliveService : Service() {
             )
             val notification = Notification.Builder(this, CHANNEL_ID)
                 .setContentTitle("CyPort-Android")
-                .setContentText(tr("Cyberpunk 2077 is running", "Cyberpunk 2077 запущен"))
+                .setContentText(tr("사이버펑크 2077 실행 중", "Cyberpunk 2077 запущен"))
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .setOngoing(true)
                 .setContentIntent(open)

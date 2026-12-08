@@ -27,6 +27,8 @@ ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = ROOT / "android-app"
 WORK = ROOT / "work" / "apk_build"
 OUT_APK = ROOT / "work" / "CyPort-Android.apk"
+# Dedicated Odin 3 build (--odin3 / --odin3-only), installable side-by-side with the main package.
+OUT_APK_ODIN3 = ROOT / "work" / "CyPort-Android-odin3.apk"
 # The same build under a benchmark app's package name (--ludashi), installable next to the main one.
 OUT_APK_LUDASHI = ROOT / "work" / "CyPort-Android-ludashi.apk"
 # Object files and dependency lists survive between builds (WORK is wiped every time): only translation units whose
@@ -91,13 +93,14 @@ def run(cmd: list[str | Path], env: dict[str, str] | None = None) -> subprocess.
     return subprocess.run(str_cmd, check=True, env=env)
 
 
-def next_version() -> tuple[int, str]:
+def next_version(bump: bool = True, override_code: int | None = None) -> tuple[int, str]:
     """Каждый собранный APK получает новый versionCode (источник истины — AndroidManifest.xml)."""
     text = MANIFEST.read_text(encoding="utf-8")
     m = re.search(r'android:versionCode="(\d+)"', text)
     if not m:
         raise SystemExit(f"versionCode not found in {MANIFEST}")
-    code = int(m.group(1)) + 1
+    cur = int(m.group(1))
+    code = override_code if override_code is not None else (cur + 1 if bump else cur)
     return code, f"{VERSION_NAME_PREFIX}{code}{VERSION_NAME_SUFFIX}"
 
 
@@ -261,11 +264,12 @@ def package_apk(tag: str, package: str, label: str | None, out_apk: Path, base_p
                               flags=re.S)
             if n != 1:
                 raise SystemExit(f"android:label of <application> not found in {MANIFEST}")
-        text, n_icon = re.subn(r'android:icon="@mipmap/ic_launcher"', 'android:icon="@mipmap/ic_launcher_ld"', text)
-        text, n_round = re.subn(r'android:roundIcon="@mipmap/ic_launcher_round"',
-                                'android:roundIcon="@mipmap/ic_launcher_ld_round"', text)
-        if n_icon != 1 or n_round != 1:
-            raise SystemExit(f"expected android:icon and android:roundIcon in {MANIFEST}")
+        if tag == "ludashi":
+            text, n_icon = re.subn(r'android:icon="@mipmap/ic_launcher"', 'android:icon="@mipmap/ic_launcher_ld"', text)
+            text, n_round = re.subn(r'android:roundIcon="@mipmap/ic_launcher_round"',
+                                    'android:roundIcon="@mipmap/ic_launcher_ld_round"', text)
+            if n_icon != 1 or n_round != 1:
+                raise SystemExit(f"expected android:icon and android:roundIcon in {MANIFEST}")
         manifest = WORK / f"AndroidManifest.{tag}.xml"
         manifest.write_text(text, encoding="utf-8")
         extra = ["--rename-manifest-package", package]
@@ -303,15 +307,17 @@ def package_apk(tag: str, package: str, label: str | None, out_apk: Path, base_p
         for lib in native_libs:
             zf.write(lib, f"lib/arm64-v8a/{lib.name}")
     run([ZIPALIGN, "-f", "4", str(unaligned_apk), str(aligned_apk)])
+    ks_pass = os.environ.get("CYPORT_KS_PASS", "android")
+    key_pass = os.environ.get("CYPORT_KEY_PASS", "android")
     run([
         APKSIGNER,
         "sign",
         "--ks",
         str(keystore),
         "--ks-pass",
-        "pass:android",
+        f"pass:{ks_pass}",
         "--key-pass",
-        "pass:android",
+        f"pass:{key_pass}",
         "--out",
         str(out_apk),
         str(aligned_apk),
@@ -345,8 +351,8 @@ def install_variants(variants: list[tuple[str, str, str | None, Path]], base_pac
         print(f"\n== Installing [{tag}] {package} on {serial} ==")
         run([ADB, "-s", serial, "install", "-r", str(out_apk)])
     tags = {tag: package for tag, package, _l, _o in variants}
-    # "auto": the benchmark-named build when it was built (it is the one the test run is for), else the main one.
-    target = ("ludashi" if "ludashi" in tags else "main") if launch == "auto" else launch
+    # "auto": prefer ludashi, then odin3, then main.
+    target = ("ludashi" if "ludashi" in tags else ("odin3" if "odin3" in tags else "main")) if launch == "auto" else launch
     if target in tags:
         # The activity class keeps its original package under a renamed application id.
         run([ADB, "-s", serial, "shell", "am", "start", "-n", f"{tags[target]}/{base_package}.MainActivity"])
@@ -363,8 +369,18 @@ def main() -> int:
                         help="Answer 'y' to sdkmanager's Android SDK licence questions (only if you accept them)")
     parser.add_argument("--install", action="store_true",
                         help="Install the built APK(s) via adb when a phone is connected, then start the launcher")
-    parser.add_argument("--launch", choices=["auto", "main", "ludashi", "none"], default="auto",
-                        help="Which variant --install starts afterwards (auto: ludashi when built, else main)")
+    parser.add_argument("--launch", choices=["auto", "main", "odin3", "ludashi", "none"], default="auto",
+                        help="Which variant --install starts afterwards (auto: ludashi, odin3, else main)")
+    parser.add_argument("--odin3", action="store_true",
+                        help="Also build a dedicated Odin 3 APK under com.cyport.android.odin3 (side-by-side install)")
+    parser.add_argument("--odin3-only", action="store_true",
+                        help="Build only the dedicated Odin 3 APK (com.cyport.android.odin3)")
+    parser.add_argument("--odin3-package", default="com.cyport.android.odin3",
+                        help="Package name of the Odin 3 variant (default: com.cyport.android.odin3)")
+    parser.add_argument("--no-bump", action="store_true",
+                        help="Reuse current versionCode from AndroidManifest.xml without incrementing or rewriting files")
+    parser.add_argument("--version-code", type=int, default=None,
+                        help="Override versionCode instead of auto-incrementing")
     parser.add_argument("--ludashi", action="store_true",
                         help="Also build the same APK under a benchmark app's package name (see --ludashi-package): "
                              "some vendor firmwares give full performance to known benchmark packages")
@@ -382,7 +398,7 @@ def main() -> int:
         print("Toolchain complete.")
         return 0
 
-    version_code, version_name = next_version()
+    version_code, version_name = next_version(bump=not args.no_bump, override_code=args.version_code)
     # The version is the first line of every build log, and the runtime prints it first in every game log.
     print(f"== Building CyPort-Android {version_name} (versionCode {version_code}) ==")
     configure_toolchain(toolchain.ensure(download_missing=not args.no_download, accept_licenses=args.accept_licenses))
@@ -558,12 +574,17 @@ def main() -> int:
     OUT_APK.parent.mkdir(parents=True, exist_ok=True)
     base_package = manifest_package()
     # (tag, package, launcher label, output file)
-    variants = [("main", base_package, None, OUT_APK)]
+    variants: list[tuple[str, str, str | None, Path]] = []
+    if not args.odin3_only:
+        variants.append(("main", base_package, None, OUT_APK))
+    if args.odin3 or args.odin3_only:
+        variants.append(("odin3", args.odin3_package, "사이버펑크 2077 Odin3", OUT_APK_ODIN3))
     if args.ludashi:
         variants.append(("ludashi", args.ludashi_package, "CyPort LD", OUT_APK_LUDASHI))
     for tag, package, label, out_apk in variants:
         package_apk(tag, package, label, out_apk, base_package, version_code, version_name, native_libs, keystore)
-    store_version(version_code, version_name)
+    if not args.no_bump:
+        store_version(version_code, version_name)
     print()
     for tag, package, _label, out_apk in variants:
         print(f"Built signed APK [{tag}]: {out_apk} ({out_apk.stat().st_size} bytes), package {package}, "

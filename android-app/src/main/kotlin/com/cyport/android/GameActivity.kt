@@ -37,6 +37,7 @@ import android.widget.TextView
 import android.widget.Toast
 import java.io.File
 import java.util.Locale
+import kotlin.math.abs
 
 class GameActivity : Activity(), SurfaceHolder.Callback {
     companion object {
@@ -154,6 +155,18 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var gamepadView: VirtualGamepadView
     // The other control scheme: touches as the game's mouse and keyboard (live.controlScheme picks one).
     private lateinit var touchView: TouchControlsView
+    private lateinit var menuEndButton: TextView
+    private val menuTouch by lazy { MenuTouchBridge(this) { x, y ->
+        CyPortJni.nativeMouseMoveTo((x-surfaceView.x)/surfaceView.width.coerceAtLeast(1), (y-surfaceView.y)/surfaceView.height.coerceAtLeast(1))
+    } }
+    private val menuHelper = object : Runnable {
+        override fun run() {
+            if (gameReturned || isFinishing || isDestroyed) return
+            if (::menuEndButton.isInitialized) menuEndButton.visibility =
+                if (launched && CyPortJni.nativeGetCursorMode() == 1 && !settingsPanel.isShown && !editorBar.isShown) View.VISIBLE else View.GONE
+            perfHandler.postDelayed(this, 300)
+        }
+    }
     private lateinit var controlLayout: ControlLayout
     private lateinit var editorBar: ControlsEditorBar
     private lateinit var activityManager: ActivityManager
@@ -375,7 +388,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         }
         add("CPU", cpu, false)
         add("GPU", gpu, false)
-        add(tr("BAT", "АКБ"), batt, true)
+        add(tr("배터리", "АКБ"), batt, true)
         // Battery charge: on a nearly empty battery the phone's battery limiter lowers GPU / CPU clocks with no thermal
         // status at all (log 20261201_160858: 2 %, every shader 20-25 % slower than an hour before on a hotter phone).
         val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
@@ -454,7 +467,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             val gb = 1024.0 * 1024.0 * 1024.0
             loadText.text = String.format(
                 Locale.US,
-                tr("Game CPU: %d%% (%.1f cores) | GPU: %s | RAM: %d%% (%.1f/%.1f GB, game %.1f GB)", "CPU игры: %d%% (%.1f ядра) | GPU: %s | ОЗУ: %d%% (%.1f/%.1f ГБ, игра %.1f ГБ)"),
+                tr("게임 CPU: %d%% (%.1f코어) | GPU: %s | RAM: %d%% (%.1f/%.1f GB, 게임 %.1f GB)", "CPU игры: %d%% (%.1f ядра) | GPU: %s | ОЗУ: %d%% (%.1f/%.1f ГБ, игра %.1f ГБ)"),
                 cpuPct, coresBusy, gpuStr, ramPct, usedB / gb, memInfo.totalMem / gb, readProcessRss() / gb,
             )
         }
@@ -520,11 +533,11 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         val (stage, done, total) = startupProgress
         val pct = if (total > 0) " ${done * 100L / total} %" else ""
         startupText.text = when (stage) {
-            1 -> tr("Shader warm-up: preparing $done / $total$pct\nnot frozen: the driver is compiling ahead of time", "Прогрев шейдеров: подготовка $done / $total$pct\nэто не зависание — драйвер компилирует заранее")
-            2 -> tr("Shader warm-up: compiling $done / $total$pct\nnot frozen: the game will run without stutter afterwards", "Прогрев шейдеров: компиляция $done / $total$pct\nэто не зависание — потом игра пойдёт без рывков")
-            3 -> tr("Loading the game into memory…", "Загрузка игры в память…")
-            4 -> tr("The game is starting… $secs s", "Игра запускается… $secs с")
-            else -> tr("Starting… $secs s", "Запуск… $secs с")
+            1 -> tr("셰이더 준비: $done / $total$pct\n멈춘 것이 아닙니다. 드라이버가 미리 컴파일하고 있습니다", "Прогрев шейдеров: подготовка $done / $total$pct\nэто не зависание — драйвер компилирует заранее")
+            2 -> tr("셰이더 준비: 컴파일 $done / $total$pct\n멈춘 것이 아닙니다. 완료 후 게임의 끊김이 줄어듭니다", "Прогрев шейдеров: компиляция $done / $total$pct\nэто не зависание — потом игра пойдёт без рывков")
+            3 -> tr("게임을 메모리에 불러오는 중…", "Загрузка игры в память…")
+            4 -> tr("게임 시작 중… $secs 초", "Игра запускается… $secs с")
+            else -> tr("시작 중… $secs 초", "Запуск… $secs с")
         }
     }
 
@@ -544,7 +557,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
                 fgWindowFrames = perfStats[4]
                 fgWindowMs = nowMs
             }
-            val fgStr = if (fgRate > 0.5) String.format(Locale.US, tr(" → %.1f with LSFG", " → %.1f с LSFG"), fpsX10 / 10.0 + fgRate) else ""
+            val fgStr = if (fgRate > 0.5) String.format(Locale.US, tr(" → LSFG 적용 %.1f", " → %.1f с LSFG"), fpsX10 / 10.0 + fgRate) else ""
             val mode = hudMode
             // Temperatures (every 2 s) also when the HUD is off: their thermal-status log line keeps working.
             if (tick % 8 == 0) updateTemps()
@@ -704,7 +717,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         overlay.addView(overlayText)
         stubText = makeRow(0xFFFF4A5A.toInt(), 11f).apply { visibility = android.view.View.GONE }
         overlay.addView(stubText)
-        loadText = makeRow(0xFF9CFF57.toInt(), 11f).apply { text = tr("Game CPU: — | GPU: — | RAM: —", "CPU игры: — | GPU: — | ОЗУ: —") }
+        loadText = makeRow(0xFF9CFF57.toInt(), 11f).apply { text = tr("게임 CPU: — | GPU: — | RAM: —", "CPU игры: — | GPU: — | ОЗУ: —") }
         overlay.addView(loadText)
         repeat(LOG_ROWS) {
             val row = makeRow(0xFFB8C4D0.toInt(), 10f)
@@ -729,7 +742,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             gravity = Gravity.CENTER
             setBackgroundColor(0xB00B0E14.toInt())
             setPadding(36, 24, 36, 24)
-            text = tr("Starting…", "Запуск…")
+            text = tr("시작 중…", "Запуск…")
         }
         root.addView(
             startupText,
@@ -783,6 +796,20 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             settingsPanel.root,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT),
         )
+        menuEndButton = TextView(this).apply {
+            text = "맨 아래 ↓"
+            textSize = 15f; setTextColor(Cyber.YELLOW); setBackgroundColor(0xD910141C.toInt())
+            setPadding(24, 14, 24, 14); visibility = View.GONE
+            setOnClickListener {
+                // Scroll the actual page; accepting a user agreement remains a separate action.
+                CyPortJni.nativeMouseMoveTo(0.5f, 0.5f)
+                for (i in 0 until 20) perfHandler.postDelayed({
+                    if (!gameReturned && CyPortJni.nativeGetCursorMode() == 1) CyPortJni.nativeMouseScroll(0f, -100f)
+                }, 100L + i * 50L)
+            }
+        }
+        root.addView(menuEndButton, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { topMargin = 16; rightMargin = 16 })
+        perfHandler.post(menuHelper)
         (getSystemService(Context.INPUT_SERVICE) as InputManager).registerInputDeviceListener(inputListener, perfHandler)
         refreshControllers(announce = false)
 
@@ -824,7 +851,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
      */
     private fun applyWidescreen(on: Boolean): Boolean {
         if (!setWideSize(on)) {
-            Toast.makeText(this, tr("The screen is not wider than 16:9: nothing to change", "Экран не шире 16:9: менять нечего"), Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("화면이 16:9보다 넓지 않아 변경할 항목이 없습니다", "Экран не шире 16:9: менять нечего"), Toast.LENGTH_SHORT).show()
             return false
         }
         surfaceView.setAspect(gameWidth, gameHeight)
@@ -840,12 +867,11 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
      */
     private fun showShaderStubs(count: Long) {
         if (count <= 0L) return
-        stubText.text = tr("⚠ Shaders stubbed after GPU faults: $count — the picture is incomplete (reset: launcher → Game graphics)", "⚠ Шейдеров-заглушек после сбоев GPU: $count — картинка неполная (сброс: лаунчер → Графика игры)")
+        stubText.text = tr("⚠ GPU 오류로 셰이더 $count 개가 대체 처리되어 화면이 불완전합니다 (런처 → 게임 그래픽에서 초기화)", "⚠ Шейдеров-заглушек после сбоев GPU: $count — картинка неполная (сброс: лаунчер → Графика игры)")
         stubText.visibility = android.view.View.VISIBLE
         if (!stubToastShown) {
             stubToastShown = true
-            Toast.makeText(this, tr("Shaders disabled after GPU faults: $count — the picture is incomplete. Reset: " +
-                "launcher → \"Game graphics\".", "Отключено шейдеров после сбоев GPU: $count — картинка неполная. " +
+            Toast.makeText(this, tr("GPU 오류로 셰이더 $count 개가 꺼져 화면이 불완전합니다. 런처 → 게임 그래픽에서 초기화하세요.", "Отключено шейдеров после сбоев GPU: $count — картинка неполная. " +
                 "Сброс: лаунчер → «Графика игры»."), Toast.LENGTH_LONG).show()
         }
     }
@@ -903,7 +929,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         // Edit the full set even when a physical controller hid the buttons.
         v.controlsEnabled = true
         v.editing = true
-        editorBar.show(v, if (touchSchemeOn()) tr("TOUCH", "КАСАНИЯ") else tr("GAMEPAD", "ГЕЙМПАД"))
+        editorBar.show(v, if (touchSchemeOn()) tr("터치", "КАСАНИЯ") else tr("게임패드", "ГЕЙМПАД"))
     }
 
     private fun finishLayoutEditor() {
@@ -955,8 +981,8 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         if (announce && changed) {
             Toast.makeText(
                 this,
-                if (now) tr("Controller: ${names.joinToString()} — touch controls hidden", "Контроллер: ${names.joinToString()} — сенсорное управление скрыто")
-                else tr("Controller disconnected — touch controls are back", "Контроллер отключён — сенсорное управление возвращено"),
+                if (now) tr("컨트롤러: ${names.joinToString()} · 터치 조작 숨김", "Контроллер: ${names.joinToString()} — сенсорное управление скрыто")
+                else tr("컨트롤러 연결 해제 · 터치 조작 표시", "Контроллер отключён — сенсорное управление возвращено"),
                 Toast.LENGTH_SHORT,
             ).show()
         }
@@ -968,13 +994,28 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (launched && !gameReturned && ::settingsPanel.isInitialized && !settingsPanel.isShown && ev.action == MotionEvent.ACTION_SCROLL && CyPortJni.nativeGetCursorMode() == 1) {
+            CyPortJni.nativeMouseMoveTo((ev.x-surfaceView.x)/surfaceView.width.coerceAtLeast(1), (ev.y-surfaceView.y)/surfaceView.height.coerceAtLeast(1))
+            CyPortJni.nativeMouseScroll(ev.getAxisValue(MotionEvent.AXIS_HSCROLL), ev.getAxisValue(MotionEvent.AXIS_VSCROLL))
+            return true
+        }
         if (physicalPad.onMotion(ev)) return true
         return super.dispatchGenericMotionEvent(ev)
     }
 
     override fun onDestroy() {
+        perfHandler.removeCallbacks(menuHelper)
         (getSystemService(Context.INPUT_SERVICE) as InputManager).unregisterInputDeviceListener(inputListener)
         super.onDestroy()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (launched && !gameReturned && physicalConnected && ::settingsPanel.isInitialized && ::editorBar.isInitialized && !settingsPanel.isShown && !editorBar.isShown && CyPortJni.nativeGetCursorMode() == 1) {
+            val onEndButton = ::menuEndButton.isInitialized && ev.x >= menuEndButton.x && ev.x <= menuEndButton.x + menuEndButton.width && ev.y >= menuEndButton.y && ev.y <= menuEndButton.y + menuEndButton.height
+            val onGear = abs(ev.x - resources.displayMetrics.widthPixels / 2f) < 100 && ev.y > resources.displayMetrics.heightPixels - 160
+            if (!onEndButton && !onGear) return menuTouch.touch(ev)
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -1064,13 +1105,13 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
                     // Leave the summary (last log lines) on screen for a moment.
                     launched = false
                     showRecentLog()
-                    overlayText.text = if (code == 0) tr("PSO compilation finished", "Компиляция PSO завершена") else tr("PSO compilation: error ($code)", "Компиляция PSO: ошибка ($code)")
+                    overlayText.text = if (code == 0) tr("PSO 컴파일 완료", "Компиляция PSO завершена") else tr("PSO 컴파일 오류 ($code)", "Компиляция PSO: ошибка ($code)")
                     perfHandler.postDelayed({
                         finish()
                         Process.killProcess(Process.myPid())
                     }, 4000L)
                 } else {
-                    overlayText.text = tr("Exited with code $code — the log is saved.", "Завершено с кодом: $code — лог сохранён.")
+                    overlayText.text = tr("종료 코드 $code · 로그를 저장했습니다.", "Завершено с кодом: $code — лог сохранён.")
                     GameKeepAliveService.stop(this)
                     finish()
                     Process.killProcess(Process.myPid())
@@ -1132,7 +1173,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     private fun quitGame() {
         if (quitting) return
         quitting = true
-        overlayText.text = tr("Quitting: saving the shader cache and the log…", "Выход: сохраняю кэш шейдеров и лог…")
+        overlayText.text = tr("종료 중: 셰이더 캐시와 로그 저장…", "Выход: сохраняю кэш шейдеров и лог…")
         perfHandler.postDelayed({ Process.killProcess(Process.myPid()) }, 6000L)
         Thread({
             try {
@@ -1166,7 +1207,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             return
         }
         lastBackMs = now
-        Toast.makeText(this, tr("Press Back again to quit the game", "Нажмите «Назад» ещё раз, чтобы выйти из игры"), Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, tr("뒤로 버튼을 한 번 더 누르면 게임을 종료합니다", "Нажмите «Назад» ещё раз, чтобы выйти из игры"), Toast.LENGTH_SHORT).show()
     }
 
     @Deprecated("Deprecated in Java")

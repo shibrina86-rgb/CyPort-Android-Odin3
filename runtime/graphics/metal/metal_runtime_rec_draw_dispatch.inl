@@ -475,12 +475,19 @@ bool cenc_dispatch_prologue_locked(CypMTLComputeCommandEncoder* enc, VkPipeline 
     VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     VkPipelineStageFlags src_stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    const bool cb_start = enc->cmd_buf->cb_start_barrier_pending;
     if (!enc->cmd_buf->compute_finish_pending) {
-        // Vertex-shader storage writes of an earlier render pass as well (R7, docs/runtime-audit.md).
-        src_stages |= VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-                      VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
-                      VK_PIPELINE_STAGE_HOST_BIT;
-        mb.srcAccessMask |= VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT;
+        if (cb_start) {
+            src_stages = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT;
+            mb.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT;
+            enc->cmd_buf->cb_start_barrier_pending = false;
+        } else {
+            // Vertex-shader storage writes of an earlier render pass as well (R7, docs/runtime-audit.md).
+            src_stages |= VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                          VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                          VK_PIPELINE_STAGE_HOST_BIT;
+            mb.srcAccessMask |= VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT;
+        }
     } else if (enc->cmd_buf->xfer_pending) {
         // Deferred blit copies (xfer_begin_locked) are only ordered before the compute stage by the first dispatch's
         // barrier: a later indirect dispatch may read arguments one of them wrote.
@@ -500,15 +507,26 @@ bool cenc_dispatch_prologue_locked(CypMTLComputeCommandEncoder* enc, VkPipeline 
     return true;
 }
 
+void ensure_cb_start_barrier_locked(CypMTLCommandBuffer* cb) CYP_REQUIRES_SHARED(g_vk_cmd_mtx) {
+    if (!cb || !cb->cb_start_barrier_pending || cb->cmd == VK_NULL_HANDLE) return;
+    cb->cb_start_barrier_pending = false;
+    VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    mb.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+    mb.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    vkCmdPipelineBarrier(cb->cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &mb,
+                         0, nullptr, 0, nullptr);
+    count_barrier(kBarCbStart);
+}
+
 // Makes compute writes visible to everything that may follow (draws, copies, indirect args).
 void cenc_finish_dispatch(VkCommandBuffer cmd) {
     VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
     mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT |
                        VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT |
-                       VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_HOST_READ_BIT;
+                       VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+                         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                          0, 1, &mb, 0, nullptr, 0, nullptr);
     count_barrier(kBarComputeFinish);
 }
@@ -553,9 +571,9 @@ void flush_compute_writes_locked(CypMTLCommandBuffer* cb) CYP_REQUIRES_SHARED(g_
     }
     VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | (compute ? VK_ACCESS_SHADER_WRITE_BIT : 0);
-    mb.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_HOST_READ_BIT;
+    mb.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
     vkCmdPipelineBarrier(cb->cmd, VK_PIPELINE_STAGE_TRANSFER_BIT | (compute ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : 0),
-                         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, nullptr, 0,
+                         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &mb, 0, nullptr, 0,
                          nullptr);
     count_barrier(kBarComputeFinish);
 }
@@ -572,10 +590,13 @@ void xfer_begin_locked(CypMTLCommandBuffer* cb, uint64_t rd_b, uint64_t rd_e, ui
     sync_test::full_barrier(cb->cmd, sync_test::kBlit);
     if (!cb->xfer_pending) {
         VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        mb.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+        mb.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | (cb->cb_start_barrier_pending ? VK_ACCESS_HOST_WRITE_BIT : 0);
         mb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-        vkCmdPipelineBarrier(cb->cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0,
-                             nullptr, 0, nullptr);
+        vkCmdPipelineBarrier(cb->cmd,
+                             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT |
+                                 (cb->cb_start_barrier_pending ? VK_PIPELINE_STAGE_HOST_BIT : 0),
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+        cb->cb_start_barrier_pending = false;
         count_barrier(kBarXferIn);
         cb->xfer_pending = true;
         cb->xfer_n = 0;
@@ -686,19 +707,14 @@ void split_cmd_buf_after_heavy_compute_locked(CypMTLCommandBuffer* cb) CYP_REQUI
     cb->compute_desc_bound = false;
     cb->cur_prim_topology = -1;
     cb->cur_prim_restart = -1;
-    cb->compute_finish_pending = false;  // the full barrier below orders the ended chunk before everything
+    cb->compute_finish_pending = false;
+    cb->cb_start_barrier_pending = true;
     cb->xfer_pending = false;
     cb->xfer_n = 0;
 
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(cb->cmd, &bi);
-    VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-    mb.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
-    mb.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-    vkCmdPipelineBarrier(cb->cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &mb,
-                         0, nullptr, 0, nullptr);
-    count_barrier(kBarCbStart);
 }
 
 // Inspects cs:53f4e96f7f11's scene-light constant buffer (top_ab slot 0 entry 6, +16 = numLights).
@@ -937,9 +953,9 @@ void cenc_dispatch_threads(CypMTLComputeCommandEncoder* enc, objc::SEL, MTLSize 
 }
 void cenc_end_encoding(CypMTLComputeCommandEncoder* enc, objc::SEL) {
     if (!enc || !enc->cmd_buf) return;
-    if (enc->probe_ndisp == 0) {  // only this command buffer: recording mode
-        RecGuard rg(enc->cmd_buf);
-        flush_compute_writes_locked(enc->cmd_buf);
+    if (enc->probe_ndisp == 0) {
+        // Keep compute_finish_pending deferred until a non-compute consumer (render pass, blit, or commit) so
+        // back-to-back compute encoders stay on the lightweight compute->compute barrier path.
         return;
     }
     ExclusiveRec lock(g_vk_cmd_mtx, kExProbeCompute);  // frame probe snapshot: shared probe state

@@ -1,0 +1,123 @@
+name: Build Odin3 APK
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths-ignore:
+      - "README.md"
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish GitHub Release with Cyberpunk2077-Odin3-KO.apk"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restore Kotlin & object cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .deps
+            work/obj_cache
+          key: ${{ runner.os }}-cyport-odin3-v1-${{ hashFiles('tools/toolchain.py', 'android-app/CMakeLists.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-cyport-odin3-v1-
+
+      - name: Prepare signing keystore
+        shell: bash
+        env:
+          ODIN3_KEYSTORE_B64: ${{ secrets.ODIN3_KEYSTORE_B64 }}
+        run: |
+          mkdir -p work
+          if [ -n "${ODIN3_KEYSTORE_B64:-}" ]; then
+            printf '%s' "$ODIN3_KEYSTORE_B64" | base64 -d > work/debug.keystore
+            echo "Restored signing keystore from ODIN3_KEYSTORE_B64 secret."
+          else
+            echo "ODIN3_KEYSTORE_B64 secret not set; build_apk.py will generate a fallback debug keystore."
+          fi
+
+      - name: Build signed Odin3 APK
+        shell: bash
+        run: |
+          python3 tools/build_apk.py --odin3-only --no-bump --accept-licenses
+          cp work/CyPort-Android-odin3.apk Cyberpunk2077-Odin3-KO.apk
+          ls -lh Cyberpunk2077-Odin3-KO.apk
+
+          APKSIGNER="${ANDROID_HOME:-$PWD/.deps/android-sdk}/build-tools/36.0.0/apksigner"
+          if [ ! -x "$APKSIGNER" ]; then
+            APKSIGNER=$(find .deps "${ANDROID_HOME:-/nonexistent}" -name apksigner -type f 2>/dev/null | head -n 1 || true)
+          fi
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs Cyberpunk2077-Odin3-KO.apk
+          fi
+
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import re, pathlib
+          txt = pathlib.Path("android-app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+          vc = re.search(r'android:versionCode="(\d+)"', txt).group(1)
+          vn = re.search(r'android:versionName="([^"]+)"', txt).group(1)
+          print(f"CYPORT_VC={vc}")
+          print(f"CYPORT_VN={vn}")
+          print(f"CYPORT_TAG=v0.1.{vc}-odin3")
+          PY
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cyberpunk2077-Odin3-KO-${{ env.CYPORT_TAG }}
+          path: Cyberpunk2077-Odin3-KO.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: >-
+          (github.event_name == 'push' ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish_release)) &&
+          github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          NOTES=$(cat <<EOF
+          ## CyPort-Android Odin 3 Edition (\`${CYPORT_TAG}\`)
+          - **패키지명**: \`com.cyport.android.odin3\` (기존 \`com.cyport.android\`와 별도 설치 가능, \`/sdcard/cyport-android\` 데이터 공유)
+          - **버전**: \`${CYPORT_VN}\` (\`versionCode ${CYPORT_VC}\`)
+          - **Odin 3 기본 최적화**:
+            - Adreno 830 / Turnip Gen8 V39-patched 자동 선택 및 포렌식 GPU 브레드크럼 제거
+            - Ray Query 기본 비활성화, Vulkan 배리어·커밋 배치 및 FP16 프래그먼트 셰이더(\`RelaxedPrecision\`)
+            - \`redDispatcher\` / \`AK\` / \`GameMod\` 스레드 코어 분산 배치, \`800 ns\` 세마포어 스핀, Android 15 \`ADPF_EFFICIENT\`
+            - 첫 실행 시 \`균형 저발열 (추천)\` 프리셋 (\`30fps + SGSR2 + 인구 50%\`) 및 외부 \`Lossless.dll\`(\`/sdcard/cyport-android/Lossless.dll\`) 자동 연동
+            - 앱 내 선택형 GitHub 업데이트 확인·설치 지원
+          EOF
+          )
+          if gh release view "${CYPORT_TAG}" >/dev/null 2>&1; then
+            gh release upload "${CYPORT_TAG}" Cyberpunk2077-Odin3-KO.apk --clobber
+            gh release edit "${CYPORT_TAG}" --notes "$NOTES"
+          else
+            gh release create "${CYPORT_TAG}" Cyberpunk2077-Odin3-KO.apk \
+              --title "CyPort-Android Odin 3 ${CYPORT_TAG}" \
+              --notes "$NOTES"
+          fi

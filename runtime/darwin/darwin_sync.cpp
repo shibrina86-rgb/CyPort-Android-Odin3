@@ -31,7 +31,7 @@ constexpr const char* kTag = "CYP_THR";
 // --- Spin tuning (first estimates; the "Darwin sync" log line shows how often a spin pays off) -----------------------
 // A futex sleep + wake costs the waker a system call (~1-3 us) and the sleeper a scheduler round trip (tens of us
 // when its core went idle). A waiter that spins a little catches counts and unlocks that come right after.
-constexpr uint64_t kSemSpinNs = 2000;                // semaphore waiter, before it sleeps
+constexpr uint64_t kSemSpinNs = 800;                 // semaphore waiter, before it sleeps (trimmed to cut spin heat)
 constexpr uint64_t kLockSpinFloorNs = 200;           // os_unfair_lock: adaptive budget = min(cap, 2 * average + floor)
 constexpr uint64_t kLockSpinCapPlainNs = 1000;       // ... without OS_UNFAIR_LOCK_ADAPTIVE_SPIN
 constexpr uint64_t kLockSpinCapAdaptiveNs = 5000;    // ... with it

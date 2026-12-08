@@ -44,6 +44,9 @@ void set_reported_cpu_count(int count);
 // log line shows the calls of each stage and the call sites of long runs).
 void set_staged_yield(bool enabled);
 
+// Records whether the launcher/in-game panel applied a custom CPU affinity mask (suppresses automatic cluster balancing).
+void set_user_cpu_mask_active(bool active);
+
 // The runtime's own frame threads call this as their first statement (after naming themselves). `role` is a short
 // word for the log, e.g. "completion", "present", "audio-queue". Cheap; never blocks; logs what it did
 // (and any refusal by the kernel with its errno).
