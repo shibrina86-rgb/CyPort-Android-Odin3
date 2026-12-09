@@ -35,18 +35,57 @@ object LogStorage {
     /** Logs live in the game folder's "logs" subfolder (0.1.253): one path to choose on the SYSTEM tab. */
     const val LOG_SUBDIR = "logs"
 
-    fun gameRoot(ctx: Context): String =
-        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_GAME_ROOT, null)?.trim()
-            ?.takeIf { it.isNotEmpty() } ?: DEFAULT_GAME_ROOT
+    private fun normPath(f: File): String = try {
+        f.canonicalPath
+    } catch (_: Exception) {
+        f.absolutePath
+    }
+
+    /** App-private external directory deleted automatically by Android when the app is uninstalled. */
+    fun appGameRoot(ctx: Context): String =
+        File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "game").absolutePath
+
+    fun defaultGameRoot(ctx: Context): String =
+        if (ctx.packageName.endsWith(".odin3")) appGameRoot(ctx) else DEFAULT_GAME_ROOT
+
+    fun isAppOwnedPath(ctx: Context, path: String): Boolean {
+        val target = path.trim()
+        if (target.isEmpty()) return false
+        val normTarget = normPath(File(target))
+        val ownedRoots = listOfNotNull(ctx.getExternalFilesDir(null), ctx.filesDir).map { normPath(it) }
+        return ownedRoots.any { root ->
+            normTarget == root || normTarget.startsWith(root + File.separator)
+        }
+    }
+
+    fun gameRoot(ctx: Context): String {
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val saved = prefs.getString(KEY_GAME_ROOT, null)?.trim()?.takeIf { it.isNotEmpty() }
+        if (saved != null) {
+            if (File(saved, GameFiles.EXE).isFile) return saved
+            if (ctx.packageName.endsWith(".odin3")) {
+                val appRoot = appGameRoot(ctx)
+                if (File(appRoot, GameFiles.EXE).isFile) {
+                    prefs.edit().putString(KEY_GAME_ROOT, appRoot).apply()
+                    return appRoot
+                }
+            }
+            return saved
+        }
+        return defaultGameRoot(ctx)
+    }
 
     /**
      * <game folder>/logs. Before 0.1.253 the folder was a setting of its own (KEY_LOG_DIR, default /sdcard/cyport);
-     * that value is no longer read, and logs written there stay where they are. Without all-files access, or while
-     * the folder holds no Cyberpunk2077.app (a wrong path must not get a logs folder), logs go to the app's own folder.
+     * that value is no longer read, and logs written there stay where they are. Without all-files access (unless
+     * inside the app's own external folder), or while the folder holds no Cyberpunk2077.app (a wrong path must not
+     * get a logs folder), logs go to the app's own folder.
      */
     fun getLogsDir(ctx: Context): File {
         val root = File(gameRoot(ctx))
-        if (Environment.isExternalStorageManager() && File(root, "Cyberpunk2077.app").isDirectory) {
+        if ((isAppOwnedPath(ctx, root.path) || Environment.isExternalStorageManager()) &&
+            File(root, "Cyberpunk2077.app").isDirectory
+        ) {
             val chosen = File(root, LOG_SUBDIR)
             chosen.mkdirs()
             if (chosen.isDirectory) return chosen

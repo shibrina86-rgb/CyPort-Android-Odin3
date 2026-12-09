@@ -76,7 +76,10 @@ class DataInstallActivity : Activity() {
             } catch (e: Exception) {
                 working = false
                 android.util.Log.e("CyPack", "Install failed", e)
-                try { File(LogStorage.DEFAULT_GAME_ROOT, ".cypack-status.txt").writeText("ERROR: ${e.stackTraceToString()}") } catch (_: Exception) { }
+                try {
+                    val errRoot = File(LogStorage.defaultGameRoot(this@DataInstallActivity)).apply { mkdirs() }
+                    File(errRoot, ".cypack-status.txt").writeText("ERROR: ${e.stackTraceToString()}")
+                } catch (_: Exception) { }
                 runOnUiThread { status.text = "설치가 완료되지 않았습니다.\n${e.message}\n\n문제를 해결하고 앱을 다시 실행하세요.\n데이터팩의 남은 부분과 설치된 파일을 지우지 마세요." }
             }
         }, "CyPack-installer").start()
@@ -89,8 +92,10 @@ class DataInstallActivity : Activity() {
         val old = if (DataPack.pending(this)) JSONObject(atomic.openRead().bufferedReader().use { it.readText() }) else null
         val pack = old?.optString("pack")?.let { File(it) } ?: DataPack.find(this)
             ?: error("${DataPack.NAME} 파일을 Download 또는 cyport-android 폴더에 넣어 주세요.")
-        val root = File(old?.optString("root") ?: LogStorage.DEFAULT_GAME_ROOT).canonicalFile
-        require(root.path == File(LogStorage.DEFAULT_GAME_ROOT).canonicalPath) { "지원하지 않는 설치 경로" }
+        val defaultRoot = File(LogStorage.defaultGameRoot(this)).canonicalFile
+        val legacyRoot = File(LogStorage.DEFAULT_GAME_ROOT).canonicalFile
+        val root = File(old?.optString("root") ?: defaultRoot.path).canonicalFile
+        require(root.path == defaultRoot.path || (old != null && root.path == legacyRoot.path)) { "지원하지 않는 설치 경로" }
         root.mkdirs()
         if (old != null && old.getInt("cursor") == -1 && !pack.exists()) {
             val result = GameFiles.check(this, root)

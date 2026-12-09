@@ -124,6 +124,8 @@ class MainActivity : Activity() {
     private lateinit var permButton: Button
     private lateinit var pathEdit: EditText
     private lateinit var gameStatusText: TextView
+    private lateinit var storageOwnedText: TextView
+    private lateinit var moveToAppStorageBtn: Button
     private lateinit var startButton: Button
     // Above the start button: why the game cannot start (red), tap = details.
     private lateinit var startBlockBox: LinearLayout
@@ -203,6 +205,14 @@ class MainActivity : Activity() {
             prefs().edit().putBoolean("odin3_lsfg_enabled_once", true).apply()
         }
         liveSync.forEach { it() }
+        if (packageName.endsWith(".odin3") && ::pathEdit.isInitialized) {
+            val curPath = pathEdit.text.toString().trim()
+            val resolved = LogStorage.gameRoot(this)
+            if (curPath != resolved && !File(curPath, GameFiles.EXE).isFile && File(resolved, GameFiles.EXE).isFile) {
+                pathEdit.setText(resolved)
+                savePrefs()
+            }
+        }
         // Files may have been copied or removed meanwhile: check the game folder again (the old result shows until then).
         checkGameFiles(force = true)
         refreshStatus()
@@ -1075,7 +1085,7 @@ class MainActivity : Activity() {
         val game = ui.panel(Cyber.YELLOW)
         game.addView(ui.header("02", tr("파일", "Файлы"), "PATHS"))
         game.addView(ui.label(tr("게임 폴더 (Cyberpunk2077.app이 있는 폴더)", "Папка игры (содержит Cyberpunk2077.app)"), top = 0))
-        pathEdit = ui.input(p.getString(LogStorage.KEY_GAME_ROOT, LogStorage.DEFAULT_GAME_ROOT) ?: "")
+        pathEdit = ui.input(LogStorage.gameRoot(this))
         game.addView(pathEdit)
         game.addView(ui.row(
             ui.ghost(tr("폴더 선택", "Выбрать папку")) { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_PICK_TREE) },
@@ -1086,6 +1096,14 @@ class MainActivity : Activity() {
                 checkGameFiles(force = true) { showFilesReport(it) }
             },
         ))
+        storageOwnedText = ui.body("", Cyber.MUTED, 11f)
+        game.addView(storageOwnedText)
+        moveToAppStorageBtn = ui.ghost(
+            tr("앱 전용 폴더로 이동 (삭제 시 자동 제거)", "Перенести в папку приложения"),
+            Cyber.CYAN,
+        ) { confirmMoveToAppStorage() }
+        moveToAppStorageBtn.visibility = View.GONE
+        game.addView(moveToAppStorageBtn, ui.full(moveToAppStorageBtn, 8))
         gameStatusText = TextView(this).apply {
             textSize = 11f
             typeface = Cyber.MONO
@@ -1564,12 +1582,31 @@ class MainActivity : Activity() {
         permButton.visibility = if (hasAllFiles) View.GONE else View.VISIBLE
 
         val rootPath = pathEdit.text.toString().trim()
+        val isAppOwned = LogStorage.isAppOwnedPath(this, rootPath)
+        val hasAccess = isAppOwned || hasAllFiles
         val root = File(rootPath)
         val exe = File(root, GameFiles.EXE)
         val exeOk = exe.isFile && exe.canRead()
         // The file check of this folder: started here when there is none yet (onResume and Check redo it).
         val files = filesCheck?.takeIf { filesCheckRoot == rootPath }
-        if (hasAllFiles && exeOk && files == null && !filesCheckRunning) checkGameFiles()
+        if (hasAccess && exeOk && files == null && !filesCheckRunning) checkGameFiles()
+        if (::storageOwnedText.isInitialized && ::moveToAppStorageBtn.isInitialized) {
+            if (isAppOwned) {
+                storageOwnedText.text = tr(
+                    "앱 전용 폴더 사용 중 — 앱 삭제 시 게임 데이터·로그·세이브도 함께 삭제됩니다.",
+                    "Используется папка приложения: при удалении приложения данные игры также удалятся.",
+                )
+                storageOwnedText.setTextColor(Cyber.GREEN)
+                moveToAppStorageBtn.visibility = View.GONE
+            } else {
+                storageOwnedText.text = tr(
+                    "공용 폴더 사용 중 — 앱 삭제 시 게임 데이터가 남습니다. 앱 전용 폴더로 옮기면 삭제 시 자동 제거됩니다.",
+                    "Общая папка: при удалении приложения файлы игры останутся. Перенесите в папку приложения для автоудаления.",
+                )
+                storageOwnedText.setTextColor(Cyber.YELLOW)
+                moveToAppStorageBtn.visibility = if (exeOk && packageName.endsWith(".odin3")) View.VISIBLE else View.GONE
+            }
+        }
         val exeStatus = when {
             !root.exists() -> tr("폴더 없음: ${root.absolutePath}", "Папка не найдена: ${root.absolutePath}")
             !exe.exists() -> tr("실행 파일 없음: ${exe.absolutePath}", "Бинарник не найден: ${exe.absolutePath}")
@@ -1635,6 +1672,127 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun confirmMoveToAppStorage() {
+        val src = File(pathEdit.text.toString().trim())
+        val dst = File(LogStorage.appGameRoot(this))
+        val srcCanon = try { src.canonicalPath } catch (_: Exception) { src.absolutePath }
+        val dstCanon = try { dst.canonicalPath } catch (_: Exception) { dst.absolutePath }
+        if (srcCanon == dstCanon || LogStorage.isAppOwnedPath(this, src.path)) {
+            Toast.makeText(this, tr("이미 앱 전용 폴더를 사용 중입니다", "Уже используется папка приложения"), Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!File(src, GameFiles.EXE).isFile) {
+            Toast.makeText(this, tr("원본 폴더에 게임 파일이 없습니다", "В исходной папке нет файлов игры"), Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (dst.exists() && dst.list()?.isNotEmpty() == true) {
+            AlertDialog.Builder(this)
+                .setTitle(tr("이동 불가", "Перенос невозможен"))
+                .setMessage(tr("대상 폴더가 이미 비어 있지 않습니다:\n${dst.absolutePath}", "Целевая папка уже не пуста:\n${dst.absolutePath}"))
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(tr("앱 전용 폴더로 이동", "Перенести в папку приложения"))
+            .setMessage(tr(
+                "게임 폴더를 아래 앱 전용 경로로 이동합니다:\n${dst.absolutePath}\n\n• 이동 후에는 이 앱을 삭제하면 게임 데이터·로그·세이브도 함께 삭제됩니다.\n• 일반판(com.cyport.android) 등 다른 앱에서는 이 게임 폴더에 접근할 수 없습니다.",
+                "Папка игры будет перенесена в:\n${dst.absolutePath}\n\n• После этого удаление приложения удалит и все данные игры.\n• Другие приложения не смогут обращаться к этой папке.",
+            ))
+            .setPositiveButton(tr("이동 시작", "Перенести")) { _, _ -> moveGameToAppStorage(src, dst) }
+            .setNegativeButton(tr("취소", "Отмена"), null)
+            .show()
+    }
+
+    private fun moveGameToAppStorage(src: File, dst: File) {
+        val statusView = ui.body(tr("게임 데이터를 앱 전용 폴더로 이동하는 중…", "Перенос данных игры…"), Cyber.TEXT, 12f).apply {
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            addView(android.widget.ProgressBar(this@MainActivity))
+            addView(statusView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(tr("게임 데이터 이동 중", "Перенос игры"))
+            .setView(box)
+            .setCancelable(false)
+            .show()
+        Thread({
+            val result = runCatching {
+                dst.parentFile?.mkdirs()
+                if (!dst.exists() && src.renameTo(dst)) {
+                    return@runCatching
+                }
+                val buf = ByteArray(1024 * 1024)
+                var movedFiles = 0
+                var lastUiMs = 0L
+                fun moveTreeSafely(from: File, to: File) {
+                    if (from.isDirectory) {
+                        if (!to.exists()) check(to.mkdirs() || to.isDirectory) { "mkdir failed: ${to.absolutePath}" }
+                        val children = from.listFiles() ?: error("Cannot list ${from.absolutePath}")
+                        for (child in children) {
+                            moveTreeSafely(child, File(to, child.name))
+                        }
+                        from.delete()
+                    } else {
+                        to.parentFile?.let { p -> if (!p.exists()) check(p.mkdirs() || p.isDirectory) }
+                        if (from.renameTo(to)) {
+                            movedFiles++
+                            return
+                        }
+                        val tmp = File(to.parentFile, to.name + ".moving_tmp")
+                        from.inputStream().use { input ->
+                            java.io.FileOutputStream(tmp).use { fos ->
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    fos.write(buf, 0, n)
+                                }
+                                fos.flush()
+                                fos.fd.sync()
+                            }
+                        }
+                        check(tmp.length() == from.length()) { "Size mismatch moving ${from.name}" }
+                        if (to.exists()) check(to.delete())
+                        check(tmp.renameTo(to)) { "Rename failed: ${to.absolutePath}" }
+                        check(from.delete()) { "Source delete failed: ${from.absolutePath}" }
+                        movedFiles++
+                        val now = System.currentTimeMillis()
+                        if (now - lastUiMs > 300L) {
+                            lastUiMs = now
+                            runOnUiThread {
+                                if (!isFinishing && !isDestroyed) {
+                                    statusView.text = tr("이동 중 (${movedFiles}개 파일): ${from.name}", "Перенос ($movedFiles): ${from.name}")
+                                }
+                            }
+                        }
+                    }
+                }
+                moveTreeSafely(src, dst)
+            }
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) dlg.dismiss()
+                result.onSuccess {
+                    pathEdit.setText(dst.absolutePath)
+                    savePrefs()
+                    checkGameFiles(force = true)
+                    refreshStatus()
+                    Toast.makeText(this, tr("앱 전용 폴더로 이동 완료", "Перенос завершён"), Toast.LENGTH_LONG).show()
+                }.onFailure { e ->
+                    AlertDialog.Builder(this)
+                        .setTitle(tr("이동 오류", "Ошибка переноса"))
+                        .setMessage(e.message ?: e.toString())
+                        .setPositiveButton("OK", null)
+                        .show()
+                    refreshStatus()
+                }
+            }
+        }, "cyport-move-game").start()
+    }
+
     // ---------------------------------------------------------------- game file check
 
     /** Why a start is impossible: [title] after "CANNOT START:", [detail], [hint] = what a tap does. */
@@ -1646,7 +1804,7 @@ class MainActivity : Activity() {
         val exe = File(root, GameFiles.EXE)
         val toSystem = tr("누르면 시스템 탭으로 이동", "Нажмите — вкладка «Система»")
         return when {
-            !Environment.isExternalStorageManager() -> Blocker(tr("파일 접근 권한 없음", "нет доступа к файлам"),
+            !LogStorage.isAppOwnedPath(this, rootPath) && !Environment.isExternalStorageManager() -> Blocker(tr("파일 접근 권한 없음", "нет доступа к файлам"),
                 tr("게임 읽기와 로그 저장을 위해 모든 파일 접근 권한이 필요합니다.",
                     "Доступ ко всем файлам нужен, чтобы читать игру и писать логи."),
                 toSystem) { selectTab(TAB_SYSTEM) }
@@ -1758,7 +1916,7 @@ class MainActivity : Activity() {
                 return
             }
         }
-        if (!Environment.isExternalStorageManager()) {
+        if (!LogStorage.isAppOwnedPath(this, gameRoot) && !Environment.isExternalStorageManager()) {
             Toast.makeText(this, tr("시스템 탭에서 모든 파일 접근을 먼저 허용하세요", "Сначала выдайте доступ ко всем файлам (вкладка «Система»)"), Toast.LENGTH_LONG).show()
             selectTab(TAB_SYSTEM)
             return

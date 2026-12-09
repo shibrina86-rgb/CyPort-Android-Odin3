@@ -11,7 +11,7 @@
 
 ## Odin 3 전용 판 (Odin 3 Edition) 안내
 
-- **패키지명**: `com.cyport.android.odin3` (`사이버펑크 2077 Odin3`) — 기존 `com.cyport.android` 앱과 나란히 별도 설치 가능 (`/sdcard/cyport-android` 게임 데이터 및 세이브 공유).
+- **패키지명 및 저장 위치**: `com.cyport.android.odin3` (`사이버펑크 2077 Odin3`) — 기존 `com.cyport.android` 앱과 나란히 별도 설치 가능하며, 기본 게임 폴더를 앱 전용 경로(`/sdcard/Android/data/com.cyport.android.odin3/files/game`)로 사용해 **앱 삭제 시 게임 데이터·로그·세이브도 함께 자동 삭제**됩니다. 기존 `/sdcard/cyport-android/game` 폴더를 사용 중이라면 `시스템 -> 02 파일`의 `앱 전용 폴더로 이동` 버튼으로 옮길 수 있습니다.
 - **Odin 3 / Adreno 830 주요 최적화**:
   - Turnip Gen8 V39-patched 드라이버 내장 및 자동 선택, 포렌식 GPU 브레드크럼 비활성화, Ray Query 기본 비활성화
   - 지연 `cb_start_barrier`, 렌더 패스 `HOST_BIT` 통합, 연속 compute encoder 플러시 지연, 단일 `vkQueueSubmit` 배치, FP16 프래그먼트 셰이더 (`RelaxedPrecision`)
