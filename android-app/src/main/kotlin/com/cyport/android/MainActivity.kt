@@ -221,8 +221,9 @@ class MainActivity : Activity() {
     private fun loadPrefs() {
         val p = prefs()
         live = LiveSettings.load(this)
+        val defaultHeight = if (packageName.endsWith(".odin3")) 720 else GameActivity.DEFAULT_RENDER_HEIGHT
         renderHeight = GameActivity.resolutionForHeight(
-            p.getInt(LogStorage.KEY_RENDER_HEIGHT, GameActivity.DEFAULT_RENDER_HEIGHT),
+            p.getInt(LogStorage.KEY_RENDER_HEIGHT, defaultHeight),
         ).third
         alarmSec = when (p.getInt(LogStorage.KEY_ALARM_SEC, 0)) { 30 -> 30; 15 -> 15; else -> 0 }
         driverId = p.getString(LogStorage.KEY_VK_DRIVER, DriverStore.SYSTEM_ID) ?: DriverStore.SYSTEM_ID
@@ -623,7 +624,7 @@ class MainActivity : Activity() {
         }
         gfx.addView(ui.row(
             ui.ghost(tr("균형 저발열\n(추천)", "Баланс\n(реком.)"), Cyber.GREEN) {
-                choosePreset(LiveSettings.PRESET_BALANCED_COOL, tr("균형 저발열 프리셋 적용됨 (30fps+SGSR2+ADPF절전)", "Профиль баланса применён"))
+                choosePreset(LiveSettings.PRESET_BALANCED_COOL, tr("균형 저발열 프리셋 적용됨 (실내 과노출 방지·30fps·SGSR2·ADPF절전)", "Профиль баланса применён"))
             },
             ui.ghost(tr("최대 성능\n초저발열", "Макс FPS\nхолод"), Cyber.CYAN) {
                 choosePreset(LiveSettings.PRESET_MAX_COOL, tr("최대 성능·초저발열 프리셋 적용됨", "Макс. FPS / холод применён"))
@@ -633,8 +634,8 @@ class MainActivity : Activity() {
             },
         ))
         gfx.addView(ui.body(
-            tr("그림자·안개·반사·조명·계단 현상 방지·효과는 게임 내 설정 → 그래픽에서도 즉시 변경할 수 있습니다.",
-                "Тени, туман, отражения, освещение, сглаживание и эффекты также переключаются прямо в игре: шестерёнка → «ГРАФИКА ИГРЫ»."),
+            tr("균형 저발열·최대 성능 프리셋은 실내 하얀 과노출을 막기 위해 조명(GlobalIllumination)을 끕니다. 그림자·안개·반사·조명 등은 게임 내 설정 → 그래픽에서도 즉시 변경할 수 있습니다.",
+                "Профили баланса и макс. FPS отключают GlobalIllumination (освещение = ВЫКЛ), чтобы убрать засвет в помещениях. Тени, туман, отражения, освещение, сглаживание и эффекты также переключаются прямо в игре: шестерёнка → «ГРАФИКА ИГРЫ»."),
             Cyber.MUTED, 11f,
         ))
         // The game's MetalFX upscaler: which implementation runs it (0.1.237); also in the in-game panel.

@@ -16,7 +16,8 @@
   - Turnip Gen8 V39-patched 드라이버 내장 및 자동 선택, 포렌식 GPU 브레드크럼 비활성화, Ray Query 기본 비활성화
   - 지연 `cb_start_barrier`, 렌더 패스 `HOST_BIT` 통합, 연속 compute encoder 플러시 지연, 단일 `vkQueueSubmit` 배치, FP16 프래그먼트 셰이더 (`RelaxedPrecision`)
   - `redDispatcher` / `AK` / `GameMod` 코어 `0-5` 분산 배치, `800 ns` 세마포어 스핀, Android 15 `ADPF_EFFICIENT`
-  - 한국어 UI + 원터치 발열·성능 프리셋 (`균형 저발열 (추천)`, `최대 성능·초저발열`, `원본(울트라)`) — 첫 실행 시 `균형 저발열` 자동 적용
+  - 한국어 UI + 원터치 발열·성능 프리셋 (`균형 저발열 (추천)`, `최대 성능·초저발열`, `원본(울트라)`) — 첫 실행 시 `균형 저발열` 및 기본 `720p` 해상도 자동 적용
+  - **실내 하얀 과노출 수정**: `균형 저발열` / `최대 성능·초저발열` 프리셋이 `GlobalIllumination` (`lighting = OFF`)을 꺼서 Adreno 실내 조명 과노출을 제거하고 GPU 부하를 추가 절감
 - **`Lossless.dll` (LSFG 프레임 생성)**:
   - 저작권 준수를 위해 공개 저장소와 GitHub 릴리스 APK에는 `Lossless.dll`이 포함되지 않습니다.
   - 기기의 `/sdcard/cyport-android/Lossless.dll` 경로에 두면 첫 실행 시 자동으로 인식·복사되며, 런처 `그래픽` 탭에서 직접 선택할 수도 있습니다.

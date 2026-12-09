@@ -31,6 +31,7 @@ class LiveSettings {
     var adpf = if (Build.VERSION.SDK_INT >= 35) ADPF_EFFICIENT else ADPF_ON
     var optMigrated = false
     var odin3SetupDone = false
+    var giFixMigrated = false
     /**
      * Low latency without frame generation. Off by default: when the GPU is the limit it costs fps (logs 204159 /
      * 204758: about 6 fps); up to 0.1.197 the runtime had it on unless the marker cyport_no_low_latency existed.
@@ -102,7 +103,7 @@ class LiveSettings {
             PRESET_BALANCED_COOL -> {
                 setKey("shadows", "LOW")
                 setKey("fog", "LOW")
-                setKey("lighting", "LOW")
+                setKey("lighting", "OFF")
                 setKey("aa", "TAA NO CAS")
                 setKey("reflections", "OFF")
                 setKey("post", "OFF")
@@ -116,7 +117,7 @@ class LiveSettings {
             PRESET_MAX_COOL -> {
                 setKey("shadows", "OFF")
                 setKey("fog", "OFF")
-                setKey("lighting", "LOW")
+                setKey("lighting", "OFF")
                 setKey("aa", "TAA NO CAS")
                 setKey("reflections", "OFF")
                 setKey("post", "OFF")
@@ -189,6 +190,7 @@ class LiveSettings {
         p.setProperty(K_POPULATION, population.toString())
         p.setProperty(K_OPT_MIGRATED, optMigrated.toString())
         p.setProperty(K_ODIN3_SETUP, odin3SetupDone.toString())
+        p.setProperty(K_GI_FIX, giFixMigrated.toString())
         val target = file(ctx)
         val tmp = File(target.parentFile, target.name + ".tmp")
         try {
@@ -277,6 +279,7 @@ class LiveSettings {
         private const val K_POPULATION = "gfx_population"
         private const val K_OPT_MIGRATED = "opt_310_migrated"
         private const val K_ODIN3_SETUP = "odin3_first_setup_done"
+        private const val K_GI_FIX = "odin3_gi_fix_312"
 
         /**
          * The limit slider moves in steps of [FPS_STEP]: its lowest position means "off", the rest are frames per
@@ -407,6 +410,15 @@ class LiveSettings {
                 } else {
                     s.save(ctx)
                 }
+            }
+            s.giFixMigrated = bool(K_GI_FIX, false)
+            if (!s.giFixMigrated) {
+                s.giFixMigrated = true
+                val curLight = s.gfxLevels["lighting"]
+                if (curLight == "LOW" || (curLight == null && ctx.packageName.endsWith(".odin3"))) {
+                    s.gfxLevels["lighting"] = "OFF"
+                }
+                if (f.exists()) s.save(ctx)
             }
             if (!s.optMigrated) {
                 s.optMigrated = true
